@@ -20,9 +20,9 @@ FEELINGS = [["thrill", "shock"], ["grief", "haunted"], ["desire", "swoon"], ["co
 
 
 def _book(i, feelings, intensity=8, paired=False):
-    # paired: two books per read day, a few days apart — real time for a season
-    # (#29) with a same-day tie in every pair for the ordering to settle.
-    day = DAY + timedelta(days=4 * (i // 2)) if paired else DAY
+    # paired: two books per read day, 12 days apart — six books span 24 days, past
+    # the 21-day season minimum (#29), with a same-day tie in every pair.
+    day = DAY + timedelta(days=12 * (i // 2)) if paired else DAY
     return sig.entry_sig({
         "id": str(uuid.uuid4()), "title": f"B{i}", "emotions": feelings, "intensity": intensity,
         "status": "finished", "finished_at": day.date(),
