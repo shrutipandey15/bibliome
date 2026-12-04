@@ -72,6 +72,7 @@ async def _get_user_entries(db: AsyncSession, user_id) -> list[dict]:
             "title": e.title,
             "author": e.author,
             "intensity": e.intensity,
+            "status": e.status,
             "emotions": [em.emotion_id for em in e.emotions],
             "created_at": e.created_at,
             "finished_at": e.finished_at,

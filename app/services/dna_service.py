@@ -118,10 +118,13 @@ def is_fresh(cache: dict | None) -> bool:
       - no `echo` / `eras`: cached before the aliveness layer, and under the old
         archetype rule.
       - a season without `counts`: cached before the share card's season story.
+      - no `avg_intensity`: cached before the shelf figures had one definition.
     """
     if not cache:
         return False
-    if "snapshot_count" not in cache:
+    # `avg_intensity`: cached before the shelf figures were defined once, when
+    # untagged books still averaged in as a 5 (fix brief #1/#2).
+    if "snapshot_count" not in cache or "avg_intensity" not in cache:
         return False
     if cache.get("enough") and ("earned" not in cache or "emotion_counts" not in cache):
         return False
@@ -260,7 +263,7 @@ def _with_books_that_moved(eras: list[dict], sigs: list[sig.EntrySig]) -> list[d
     in_order = [s for s in sig._reading_order(sigs)
                 if s.emotions and s.ts.date().isoformat() <= start][-12:]
     movers = [s for s in in_order if sig.book_archetype_of([s]) == new_id]
-    movers.sort(key=lambda s: -s.intensity)
+    movers.sort(key=lambda s: -(s.intensity or 0))
     head = {**eras[0], "books_that_moved": [
         {"entry_id": s.entry_id, "title": s.title} for s in movers[:3]
     ]}

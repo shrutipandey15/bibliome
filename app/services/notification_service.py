@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.push_service import push_to_user
@@ -249,11 +249,27 @@ async def sweep_deferred_pushes(db: AsyncSession) -> int:
     return len(rows)
 
 
+# Kinds that are ambient, not messages: today's book fact. They never count as
+# unread, and they leave the list once their day is over. Before this, a reader
+# who never pressed "mark all read" had sixty unread facts — a fact row opens
+# nothing, so there was no other way to read one (fix brief #19).
+AMBIENT_KINDS = ("daily_fact",)
+AMBIENT_LIFETIME = timedelta(hours=24)
+
+
+def _visible(user_id: uuid.UUID, now: datetime):
+    return (
+        Notification.user_id == user_id,
+        Notification.deliver_after <= now,
+        or_(Notification.kind.notin_(AMBIENT_KINDS), Notification.created_at > now - AMBIENT_LIFETIME),
+    )
+
+
 async def list_notifications(db: AsyncSession, user_id: uuid.UUID, limit: int = 30) -> list[Notification]:
     now = datetime.now(timezone.utc)
     result = await db.execute(
         select(Notification)
-        .where(Notification.user_id == user_id, Notification.deliver_after <= now)
+        .where(*_visible(user_id, now))
         .order_by(Notification.created_at.desc())
         .limit(limit)
     )
@@ -264,9 +280,9 @@ async def unread_count(db: AsyncSession, user_id: uuid.UUID) -> int:
     now = datetime.now(timezone.utc)
     return (await db.execute(
         select(func.count(Notification.id)).where(
-            Notification.user_id == user_id,
+            *_visible(user_id, now),
             Notification.read_at.is_(None),
-            Notification.deliver_after <= now,
+            Notification.kind.notin_(AMBIENT_KINDS),
         )
     )).scalar() or 0
 

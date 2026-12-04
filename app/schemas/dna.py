@@ -90,7 +90,8 @@ class DNAGenerateResponse(BaseModel):
 
 class StatsResponse(BaseModel):
     total_books: int
-    avg_intensity: float
+    # None when no book read carries a feeling (shelf_figures.reading_figures).
+    avg_intensity: float | None
     highest_intensity_book: dict | None
     most_common_emotion: str | None
     most_common_emotion_count: int
@@ -106,7 +107,8 @@ class HeatmapBook(BaseModel):
     entry_id: uuid.UUID
     title: str
     author: str | None
-    intensity: int
+    # None for an untagged book: it has no intensity (fix brief #1).
+    intensity: int | None
 
 
 class HeatmapCell(BaseModel):
@@ -141,7 +143,7 @@ class TwinResponse(BaseModel):
 class RecapBook(BaseModel):
     title: str
     author: str | None
-    intensity: int
+    intensity: int | None
     emotions: list[str]
 
 
@@ -157,7 +159,7 @@ class RecapResponse(BaseModel):
     seasons: list[dict[str, Any]] = []
     moments: list[dict[str, Any]] = []
     books_logged: int
-    avg_intensity: float
+    avg_intensity: float | None
     top_emotions: list[TopEmotion]
     most_intense_book: RecapBook | None
     dominant_emotion: str | None
@@ -168,6 +170,9 @@ class RecapResponse(BaseModel):
 class DNAProfileNotEnough(BaseModel):
     enough: Literal[False]
     book_count: int
+    # Mean over books read that carry a feeling (dna_signals.reading_figures).
+    # Required for the same reason as emotion_counts below. None = nothing rated.
+    avg_intensity: float | None
     tagged_count: int
     needed: int
     message: str
@@ -183,6 +188,7 @@ class DNAProfileNotEnough(BaseModel):
 class DNAProfileReady(BaseModel):
     enough: Literal[True]
     book_count: int
+    avg_intensity: float | None
     tagged_count: int
     # Books per register, from the same opened-only tally `book_count`/`basis`
     # read — so the shareable card's fingerprint can't disagree with the rest of

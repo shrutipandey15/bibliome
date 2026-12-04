@@ -525,16 +525,21 @@ async def _connect(
     db.add(thread)
     await db.flush()
 
+    # Each note is dated when it was written. Left to the column default, both
+    # got this transaction's now() — identical — and the transcript ordered the
+    # tie by a random id, so the reply could sit above the note it answers.
     if match.initiator_id and match.initiator_note:
         db.add(
             ResonanceMessage(
-                thread_id=thread.id, sender_id=match.initiator_id, body=match.initiator_note
+                thread_id=thread.id, sender_id=match.initiator_id, body=match.initiator_note,
+                created_at=match.reached_at or match.responded_at,
             )
         )
     if match.responder_note:
         responder = match.other_id(match.initiator_id) if match.initiator_id else match.user_a
         db.add(
-            ResonanceMessage(thread_id=thread.id, sender_id=responder, body=match.responder_note)
+            ResonanceMessage(thread_id=thread.id, sender_id=responder, body=match.responder_note,
+                             created_at=match.responded_at)
         )
     await db.flush()
     match.thread = thread

@@ -29,6 +29,9 @@ class BookSearchResult(BaseModel):
     isbn: str | None
     published_year: str | None
     description: str | None
+    # From a "(Twisted, #1)" title suffix, kept out of the title (fix brief #15).
+    series: str | None = None
+    series_index: str | None = None
 
 
 class BookSearchResponse(BaseModel):
@@ -64,6 +67,8 @@ async def search(
             isbn=r.isbn,
             published_year=r.published_year,
             description=r.description,
+            series=r.series,
+            series_index=r.series_index,
         )
         for r in results
     ]

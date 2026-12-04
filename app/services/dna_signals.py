@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from app.services.dna_engine import DISCERNING_READER, PERSONALITY_TYPES
+# Defined with the shelf figures, which every surface shares (fix brief #2).
+from app.services.shelf_figures import OPENED_STATUSES, reading_figures  # noqa: F401
 from app.utils.emotions import EMOTIONS, LEGACY_VERDICT_MAP, VALID_SLUGS, canonicalize
 
 # ── Tunable constants (Part 4 / §11) ──
@@ -88,7 +90,9 @@ class EntrySig:
     abandonment) about books alone while the emotion vectors span both.
     """
     emotions: list[str]          # canonical, deduped
-    intensity: int
+    # None exactly when ``emotions`` is empty: an untagged book has no intensity
+    # (entry_service.entry_intensity), and nothing may average it in as a 5.
+    intensity: int | None
     ts: datetime                 # finished_at (fallback created_at), tz-aware
     # want_to_read | reading | finished | abandoned | paused | reread
     # (migration 022 widened the check constraint to these six)
@@ -110,6 +114,12 @@ class EntrySig:
     # ("a first: it gave me butterflies") is dated and named by its book.
     entry_id: str | None = None
     title: str | None = None
+    # When the entry was logged. Breaks ties between books read on the same day,
+    # so they keep the order the reader logged them in (_order_key).
+    logged: datetime | None = None
+    # Whether `ts` is a real read date (a finish date, or a journal day) rather
+    # than the logging-time fallback. A moment is only dated when it is (#8).
+    dated: bool = True
 
 
 def _canon_list(raw) -> list[str]:
@@ -127,6 +137,7 @@ def entry_sig(raw: dict) -> EntrySig:
     """Build an EntrySig from a loader dict, canonicalizing on the way in
     (Part 4 discipline — legacy slugs still count)."""
     ts = raw.get("ts")
+    dated = True
     if ts is None:
         fin = raw.get("finished_at")
         created = raw.get("created_at")
@@ -134,11 +145,16 @@ def entry_sig(raw: dict) -> EntrySig:
             ts = datetime.combine(fin, datetime.min.time(), tzinfo=timezone.utc)
         else:
             ts = created or datetime.now(timezone.utc)
+            dated = False
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
+    emotions = _canon_list(raw.get("emotions"))
+    raw_intensity = raw.get("intensity")
     return EntrySig(
-        emotions=_canon_list(raw.get("emotions")),
-        intensity=int(raw.get("intensity", 5) or 5),
+        emotions=emotions,
+        # A book whose only tags are retired canonicalizes to no feelings, and
+        # then carries no intensity either — same as a book never tagged.
+        intensity=int(raw_intensity) if emotions and raw_intensity is not None else None,
         ts=ts,
         status=raw.get("status", "finished") or "finished",
         arc_start=canonicalize(raw["arc_start"]) if raw.get("arc_start") else None,
@@ -148,7 +164,15 @@ def entry_sig(raw: dict) -> EntrySig:
         verdict=LEGACY_VERDICT_MAP.get(raw.get("verdict"), raw.get("verdict")),
         entry_id=str(raw["id"]) if raw.get("id") is not None else None,
         title=raw.get("title"),
+        logged=_aware(raw.get("created_at")),
+        dated=dated,
     )
+
+
+def _aware(ts: datetime | None) -> datetime | None:
+    if ts is not None and ts.tzinfo is None:
+        return ts.replace(tzinfo=timezone.utc)
+    return ts
 
 
 # ── Recency weighting (B7.3) ──
@@ -218,9 +242,15 @@ def drift(enduring: dict[str, float], current: dict[str, float]) -> float:
 # ── Signals ──
 
 def intensity_signature(sigs: list[EntrySig]) -> dict:
-    """Are they an 8-or-nothing reader or a careful 6–7 rater? (B7.2)"""
-    xs = [s.intensity for s in sigs]
+    """Are they an 8-or-nothing reader or a careful 6–7 rater? (B7.2)
+
+    Rated books only — the gate counts books with a feeling, and an untagged
+    book has no rating to read a style from."""
+    xs = [s.intensity for s in sigs if s.intensity is not None]
     n = len(xs)
+    if not n:
+        return {"mean": 0.0, "variance": 0.0, "skew": 0.0, "share_high": 0.0,
+                "band_lo": 0, "band_hi": 1}
     mean = sum(xs) / n
     var = sum((x - mean) ** 2 for x in xs) / n
     std = math.sqrt(var)
@@ -431,7 +461,6 @@ def stated_vs_revealed(sigs: list[EntrySig], reads_for: list[str] | None) -> dic
 # generous the reader feels about their own intentions at the moment they tap it,
 # and treating it as a finish would make the rate an undercount. `reading` also
 # counts in the denominator but not as abandoned — it is genuinely in progress.
-OPENED_STATUSES = frozenset({"reading", "finished", "abandoned", "paused", "reread"})
 _OPENED_STATUSES = OPENED_STATUSES  # legacy private alias
 _DNF_STATUSES = frozenset({"abandoned", "paused"})
 
@@ -439,6 +468,7 @@ _DNF_STATUSES = frozenset({"abandoned", "paused"})
 def opened_only(sigs: list[EntrySig]) -> list[EntrySig]:
     """Book sigs the reader actually opened. The gate for book claims."""
     return [s for s in sigs if s.status in OPENED_STATUSES]
+
 
 
 def dnf_reasons(sigs: list[EntrySig]) -> dict | None:
@@ -476,6 +506,11 @@ def dnf_reasons(sigs: list[EntrySig]) -> dict | None:
     }
 
 
+# Books put down (abandoned or paused) before abandonment can say anything. Also
+# the abandonment gate's second condition (dna_insights.SECOND_GATES).
+ABANDONMENT_MIN_DNF = 3
+
+
 def abandonment(sigs: list[EntrySig]) -> dict | None:
     """Which emotion correlates with NOT finishing (B7.2).
 
@@ -492,7 +527,7 @@ def abandonment(sigs: list[EntrySig]) -> dict | None:
     if not opened:
         return None
     dnf = [s for s in opened if s.status in _DNF_STATUSES]
-    if len(dnf) < 3:
+    if len(dnf) < ABANDONMENT_MIN_DNF:
         return None
 
     overall_rate = len(dnf) / len(opened)
@@ -764,7 +799,7 @@ def basis_for(archetype_id: str, sigs: list[EntrySig]) -> dict:
             rows.append({"emotion": slug, "books": n, "of": total})
     # What the reader reserves the top of their scale for. Three books is few
     # enough to be a real claim about specific books they'll remember.
-    top_rated = sorted(sigs, key=lambda s: -s.intensity)[:3]
+    top_rated = sorted((s for s in sigs if s.intensity is not None), key=lambda s: -s.intensity)[:3]
     return {
         "counts": sorted(rows, key=lambda r: -r["books"]),
         "top_rated_emotions": sorted({e for s in top_rated for e in s.emotions}),
@@ -837,10 +872,23 @@ _TYPE_ORDER = [t["id"] for t in PERSONALITY_TYPES]
 _DISCERNING_ID = DISCERNING_READER["id"]
 
 
+def _order_key(s: EntrySig) -> tuple:
+    """Read date, then when it was logged, then id.
+
+    Ties on the read date used to break on entry id alone — a random UUID. Every
+    book logged without a finish date of its own shares its logging day, so a
+    reader who shelved a dozen books in an evening had them replayed in random
+    order, and each new save landed at a random place among them and reshuffled
+    the season's six-book window: the season "turned" on books that hadn't
+    changed (fix brief #4). Logged order keeps a new save at the end of its day.
+    """
+    return (s.ts, s.logged or s.ts, s.entry_id or "")
+
+
 def _reading_order(sigs: list[EntrySig]) -> list[EntrySig]:
-    """Opened books in the order they were read. Ties (same day) break on entry
-    id so the order — and so every replayed answer — is deterministic."""
-    return sorted(opened_only(sigs), key=lambda s: (s.ts, s.entry_id or ""))
+    """Opened books in the order they were read (_order_key) — deterministic,
+    and stable under a new save."""
+    return sorted(opened_only(sigs), key=_order_key)
 
 
 def _normalized(raw: dict[str, float]) -> dict[str, float]:
@@ -923,7 +971,7 @@ def replay_climate(book_sigs: list[EntrySig],
             raw[e] = raw.get(e, 0.0) + term(book)
         # Judgements (verdicts and put-downs) on every opened book up to here,
         # tagged or not — the Discerning Reader is assigned from those.
-        while bi < len(books_all) and (books_all[bi].ts, books_all[bi].entry_id or "") <= (t, book.entry_id or ""):
+        while bi < len(books_all) and _order_key(books_all[bi]) <= _order_key(book):
             s = books_all[bi]
             if s.source == "book" and (s.verdict or s.status == "abandoned"):
                 judged += 1
@@ -1070,7 +1118,10 @@ def firsts(book_sigs: list[EntrySig]) -> list[dict]:
 
     def moment(kind: str, s: EntrySig, emotion: str | None, gap: int | None = None) -> dict:
         return {"kind": kind, "emotion": emotion, "gap": gap, "entry_id": s.entry_id,
-                "title": s.title, "date": s.ts.date().isoformat()}
+                # No read date, no date: the day it was logged is not when it
+                # was read, and printing it is how "Moments" dated months-old
+                # books by the day they were shelved (fix brief #8).
+                "title": s.title, "date": s.ts.date().isoformat() if s.dated else None}
 
     for i, s in enumerate(tagged):
         for e in s.emotions:
@@ -1164,10 +1215,18 @@ def echo_for(entry_id: str | None, book_sigs: list[EntrySig],
         had = {tuple(k) for k in prev.get("moment_keys") or []}
         new = [m for m in after["moments"]
                if m["entry_id"] == entry_id and tuple(_moment_key(m)) not in had]
-        if prev.get("archetype_id") and climate and prev["archetype_id"] != climate:
+        # A shift or a season turn is announced on this save only when THIS book
+        # points to the new archetype. Both switch on a streak, so the save that
+        # confirms one can be a book of a different type entirely — and the toast
+        # then read "Deep in Soft Masochist territory. Your season just turned:
+        # Adrenaline Seeker", crediting the turn to a book that pulled the other
+        # way (fix brief #4). The turn itself is still shown on the DNA page.
+        if (prev.get("archetype_id") and climate and prev["archetype_id"] != climate
+                and book_type == climate):
             extra = {"kind": "shift", "from": prev["archetype_id"], "to": climate}
         # A first season isn't a turn: there has to have been one before.
-        elif prev.get("season_id") and after["season_id"] and after["season_id"] != prev["season_id"]:
+        elif (prev.get("season_id") and after["season_id"] and after["season_id"] != prev["season_id"]
+              and book_type == after["season_id"]):
             extra = {"kind": "season", "id": after["season_id"], "home": after["season_id"] == climate}
         elif new:
             extra = {"kind": new[0]["kind"], "emotion": new[0]["emotion"], "gap": new[0]["gap"]}

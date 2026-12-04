@@ -14,6 +14,7 @@ from app.schemas.notification import (
     NotificationPrefsUpdate,
 )
 from app.services.notification_service import (
+    AMBIENT_KINDS,
     get_or_create_prefs,
     list_notifications,
     mark_read,
@@ -36,7 +37,8 @@ async def get_notifications(
         notifications=[
             NotificationItem(
                 id=n.id, tier=n.tier, kind=n.kind, payload=n.payload,
-                read=n.read_at is not None, created_at=n.created_at,
+                # Ambient kinds (today's fact) are never "unread" (#19).
+                read=n.read_at is not None or n.kind in AMBIENT_KINDS, created_at=n.created_at,
             )
             for n in items
         ],

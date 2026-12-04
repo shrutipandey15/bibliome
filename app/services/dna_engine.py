@@ -10,6 +10,7 @@ Phase 3 (future): AI-powered with Claude API.
 from collections import Counter
 from datetime import datetime, timezone
 
+from app.services.shelf_figures import reading_figures
 from app.utils.emotions import VALID_EMOTION_IDS, canonicalize
 
 
@@ -435,6 +436,34 @@ def calculate_personality(entries: list[dict]) -> dict:
     }
 
 
+def _read_on(e: dict):
+    """When a book was read: its finish date, else the day it was logged."""
+    fin = e.get("finished_at")
+    if fin is not None:
+        return fin.isoformat() if hasattr(fin, "isoformat") else str(fin)
+    created = e.get("created_at")
+    return created.date().isoformat() if created else ""
+
+
+def most_intense(entries: list[dict]) -> tuple[dict | None, int]:
+    """The "most intense read", with a stated tie rule (fix brief #24).
+
+    Most intense = the highest intensity on the shelf. A reader who rates
+    generously has many books at the top (eight 10s), and picking "the first in
+    the list" named whichever was logged earliest, arbitrarily. Ties go to the
+    most recently read (finish date, else logging date), then title, so the pick
+    is deterministic and current. Returns ``(entry, tied)``: ``tied`` is how many
+    share the top value, so the card can say "one of 8 at 10/10" instead of
+    implying a lone winner. Untagged books carry no intensity and can't be it.
+    """
+    rated = [e for e in entries if e.get("intensity") is not None]
+    if not rated:
+        return None, 0
+    top = max(e["intensity"] for e in rated)
+    at_top = [e for e in rated if e["intensity"] == top]
+    return max(at_top, key=lambda e: (_read_on(e), e.get("title") or "")), len(at_top)
+
+
 def generate_stats(entries: list[dict]) -> dict:
     """
     Generate reading statistics from entries.
@@ -442,7 +471,7 @@ def generate_stats(entries: list[dict]) -> dict:
     if not entries:
         return {
             "total_books": 0,
-            "avg_intensity": 0,
+            "avg_intensity": None,
             "highest_intensity_book": None,
             "most_common_emotion": None,
             "most_common_emotion_count": 0,
@@ -453,14 +482,13 @@ def generate_stats(entries: list[dict]) -> dict:
             "books_per_month": 0,
         }
 
-    total = len(entries)
-
-    # Average intensity
-    intensities = [e.get("intensity", 5) for e in entries]
-    avg_intensity = sum(intensities) / len(intensities)
-
-    # Highest intensity book
-    max_entry = max(entries, key=lambda e: e.get("intensity", 0))
+    # The two headline figures, from the one shared definition — so Patterns
+    # can't print a different count or average from the shelf, the DNA tab or
+    # /me (fix brief #2). Untagged books carry no intensity and are not averaged.
+    figures = reading_figures((e.get("status"), e.get("intensity")) for e in entries)
+    total = figures["books_read"]
+    avg_intensity = figures["avg_intensity"]
+    hardest, tied = most_intense(entries)
 
     # Most common emotion
     all_emotions = []
@@ -493,11 +521,13 @@ def generate_stats(entries: list[dict]) -> dict:
 
     return {
         "total_books": total,
-        "avg_intensity": round(avg_intensity, 1),
+        "avg_intensity": avg_intensity,
         "highest_intensity_book": {
-            "title": max_entry.get("title", ""),
-            "intensity": max_entry.get("intensity", 0),
-        },
+            "title": hardest.get("title", ""),
+            "author": hardest.get("author"),
+            "intensity": hardest["intensity"],
+            "tied": tied,
+        } if hardest else None,
         "most_common_emotion": most_common[0][0] if most_common else None,
         "most_common_emotion_count": most_common[0][1] if most_common else 0,
         "emotion_counts": dict(emotion_book_counts),
@@ -528,7 +558,7 @@ def build_heatmap_data(entries: list[dict]) -> dict:
             "entry_id": e["id"],
             "title": e.get("title", ""),
             "author": e.get("author", ""),
-            "intensity": e.get("intensity", 5),
+            "intensity": e.get("intensity"),
         })
 
     # Build matrix
@@ -540,7 +570,7 @@ def build_heatmap_data(entries: list[dict]) -> dict:
             cells.append({
                 "entry_id": e["id"],
                 "emotion_id": emo,
-                "intensity": e.get("intensity", 5),
+                "intensity": e.get("intensity"),
             })
 
     return {
@@ -575,7 +605,7 @@ def generate_recap(
     if not month_entries:
         return {
             "books_logged": 0,
-            "avg_intensity": 0.0,
+            "avg_intensity": None,
             "top_emotions": [],
             "most_intense_book": None,
             "dominant_emotion": None,
@@ -593,18 +623,15 @@ def generate_recap(
         {
             "title": e.get("title", ""),
             "author": e.get("author"),
-            "intensity": e.get("intensity", 5),
+            "intensity": e.get("intensity"),
             "emotions": e.get("emotions", []),
         }
         for e in month_entries
     ]
 
-    # Average intensity
-    intensities = [e.get("intensity", 5) for e in month_entries]
-    avg_intensity = sum(intensities) / len(intensities)
-
-    # Most intense book
-    most_intense = max(month_entries, key=lambda e: e.get("intensity", 0))
+    # Same definition as every other average: rated books only.
+    avg_intensity = reading_figures((e.get("status"), e.get("intensity")) for e in month_entries)["avg_intensity"]
+    hardest, _ = most_intense(month_entries)
 
     # Emotion frequency for this month
     month_freq = Counter()
@@ -632,14 +659,14 @@ def generate_recap(
 
     return {
         "books_logged": len(month_entries),
-        "avg_intensity": round(avg_intensity, 1),
+        "avg_intensity": avg_intensity,
         "top_emotions": top_emotions,
         "most_intense_book": {
-            "title": most_intense.get("title", ""),
-            "author": most_intense.get("author"),
-            "intensity": most_intense.get("intensity", 0),
-            "emotions": most_intense.get("emotions", []),
-        },
+            "title": hardest.get("title", ""),
+            "author": hardest.get("author"),
+            "intensity": hardest["intensity"],
+            "emotions": hardest.get("emotions", []),
+        } if hardest else None,
         "dominant_emotion": dominant,
         "new_emotions": new_emotions,
         "personality_shift": shift,

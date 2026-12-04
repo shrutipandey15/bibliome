@@ -17,6 +17,7 @@ from app.models.book_entry import BookEntry
 from app.models.collection import Collection
 from app.models.user import User
 from app.services.dna_service import cache_is_current, card_payload, compute_and_cache
+from app.services.shelf_figures import reading_figures
 from app.services.social_service import hidden_author_ids, is_blocked_between
 from app.services.visibility import VIEWER_ANON, VIEWER_MEMBER, VIEWER_OWNER, can_view_profile
 from app.utils.emotions import VALID_SLUGS, canonicalize
@@ -257,20 +258,23 @@ def _figures(entries: list[BookEntry]) -> dict:
     the shelf in front of us — there is no figure here the reader could not
     recount by hand."""
     registers: set[str] = set()
-    intensities: list[int] = []
     set_down = 0
     for e in entries:
         for em in e.emotions:
             canon = canonicalize(em.emotion_id)
             if canon:
                 registers.add(canon)
-        if e.intensity is not None:
-            intensities.append(e.intensity)
         if e.status == "abandoned":
             set_down += 1
+    # "Volumes" and the average are the shelf's two headline figures, defined once
+    # for every surface. This used to count every entry — the To Read pile
+    # included — and average the pile's stored 5s (fix brief #2: /me said 43
+    # volumes at 7.4 beside a shelf of 29 at 8.5).
+    figures = reading_figures((e.status, e.intensity) for e in entries)
     return {
+        "book_count": figures["books_read"],
         "registers_felt": len(registers),
-        "avg_intensity": round(sum(intensities) / len(intensities), 1) if intensities else None,
+        "avg_intensity": figures["avg_intensity"],
         "set_down": set_down,
     }
 
@@ -386,7 +390,6 @@ async def compose_profile(db: AsyncSession, viewer_id: uuid.UUID | None, owner: 
         "now_reading": now_reading,
         "collections": await _visible_collections(db, owner.id, viewer_class, entries_by_id),
         "milestones": compute_milestones(entries),
-        "book_count": len(entries),
         **_figures(entries),
         # NO `emotion_counts` here. The card's fingerprint rides `signature`,
         # counted once by the DNA engine — this used to be a SECOND tally over the

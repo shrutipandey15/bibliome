@@ -32,9 +32,9 @@ class BookEntry(Base):
     author: Mapped[str | None] = mapped_column(String(200))
     cover_url: Mapped[str | None] = mapped_column(String(500))
     isbn: Mapped[str | None] = mapped_column(String(13))
-    intensity: Mapped[int] = mapped_column(
-        Integer, default=5
-    )
+    # The strongest feeling's strength. NULL when no feeling is tagged: there is
+    # no intensity input, so an untagged book has none (migration 043).
+    intensity: Mapped[int | None] = mapped_column(Integer)
     quote: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[date | None] = mapped_column(Date)

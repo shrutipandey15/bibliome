@@ -67,7 +67,9 @@ class EntryCreate(BaseModel):
     author: str | None = Field(default=None, max_length=200)
     cover_url: str | None = Field(default=None, max_length=500)
     isbn: str | None = Field(default=None, max_length=13)
-    intensity: int = Field(default=5, ge=1, le=10)
+    # Ignored without a feeling: an untagged book has no intensity (#1). With
+    # feelings and no value, it is the strongest feeling's strength.
+    intensity: int | None = Field(default=None, ge=1, le=10)
     quote: str | None = Field(default=None, max_length=MAX_QUOTE_CHARS)
     notes: str | None = Field(default=None, max_length=MAX_NOTES_CHARS)
     emotions: list[EmotionIn] = Field(default_factory=list)
@@ -140,7 +142,7 @@ class EntryResponse(BaseModel):
     author: str | None
     cover_url: str | None
     isbn: str | None
-    intensity: int
+    intensity: int | None = None
     quote: str | None
     notes: str | None
     emotions: list[EmotionOut]

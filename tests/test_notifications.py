@@ -127,3 +127,33 @@ async def test_invalid_timezone_rejected(client):
     assert r.status_code == 400
 
 
+
+
+# ── Fix brief #19: daily facts don't fill the inbox ──
+
+async def test_daily_facts_never_count_as_unread_and_expire_after_their_day(client):
+    """Sixty unread 'Today in books' rows: a fact isn't a message, and it can't
+    be opened, so it could only ever be cleared by 'mark all read'."""
+    import uuid
+    from datetime import timedelta
+    from sqlalchemy import update
+    from app.database import async_session
+    from app.models.notification import Notification
+    from app.services.notification_service import notify
+
+    h = await _user(client, "facts")
+    uid = uuid.UUID((await client.get("/api/auth/me", headers=h)).json()["id"])
+    async with async_session() as db:
+        async with db.begin():
+            for i in range(3):
+                n = await notify(db, uid, 2, "daily_fact", {"text": f"fact {i}", "day": f"2026-11-0{i + 1}"})
+                await db.execute(update(Notification).where(Notification.id == n.id)
+                                 .values(created_at=datetime.now(timezone.utc) - timedelta(days=3 - i)))
+            await notify(db, uid, 2, "daily_fact", {"text": "today's", "day": "2026-12-03"})
+            await notify(db, uid, 2, "weekly_digest", {"period": "2026-W49"})
+
+    data = await _notifs(client, h)
+    assert data["unread_count"] == 1                              # the digest only
+    facts = [n for n in data["notifications"] if n["kind"] == "daily_fact"]
+    assert [f["payload"]["text"] for f in facts] == ["today's"]   # yesterday's are gone
+    assert facts[0]["read"] is True                               # no unread dot either

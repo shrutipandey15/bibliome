@@ -663,3 +663,19 @@ async def test_an_oversized_image_is_refused(client):
         headers=ha,
     )
     assert r.status_code == 413
+
+
+async def test_the_reply_note_never_comes_before_the_note_it_answers(client):
+    """Found in the 390px pass for the fix brief. Both opening notes were
+    inserted in one transaction, so they shared created_at (now() is the
+    transaction's time) and their order fell to a random UUID: about half the
+    time the reply sat above the note it answers. Repeated so a coin-flip order
+    can't pass by luck."""
+    for i in range(8):
+        ha, hb = await _pair(client, names=(f"ord{i}a", f"ord{i}b"), title=f"Book {i}")
+        match_id = (await client.get("/api/resonance/matches", headers=ha)).json()["matches"][0]["match_id"]
+        await client.post(f"/api/resonance/{match_id}/reach", json={"note": "the opening note"}, headers=ha)
+        r = await client.post(f"/api/resonance/{match_id}/respond",
+                              json={"accept": True, "note": "the reply"}, headers=hb)
+        msgs = (await client.get(f"/api/threads/{r.json()['thread_id']}/messages", headers=hb)).json()["messages"]
+        assert [m["body"] for m in msgs] == ["the opening note", "the reply"], i

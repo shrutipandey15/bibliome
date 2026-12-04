@@ -173,11 +173,64 @@ def due_at(prefs: NotificationPrefs | None, now: datetime) -> datetime:
     return due if due <= local else due - timedelta(days=1)
 
 
+def local_today(prefs: NotificationPrefs | None, now: datetime | None = None) -> date:
+    """The reader's own date, in their timezone (UTC when unknown)."""
+    try:
+        tz = ZoneInfo(prefs.timezone if prefs else "UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+    return (now or datetime.now(timezone.utc)).astimezone(tz).date()
+
+
+async def _choose_for(db, user_id, day: date, births: list[Hook], general: list[Hook]) -> dict | None:
+    authors = (await db.execute(select(BookEntry.author).where(
+        BookEntry.user_id == user_id, BookEntry.author.isnot(None)))).scalars().all()
+    rows = (await db.execute(select(DailyFact.fact_id, DailyFact.payload).where(
+        DailyFact.user_id == user_id).order_by(DailyFact.day.desc()))).all()
+    history = [{"fact_id": fid, "kind": (p or {}).get("kind")} for fid, p in rows]
+    return choose(day, list(authors), history, births, general)
+
+
+def _public(payload: dict) -> dict:
+    """The payload as the reader sees it: without the delivery bookkeeping."""
+    return {k: v for k, v in payload.items() if k != "notified"}
+
+
+async def fact_for_day(db, user: User, prefs: NotificationPrefs | None, day: date) -> dict | None:
+    """The fact for the reader's `day`, choosing it now if nobody has yet.
+
+    The shelf card asks for the reader's LOCAL today. It used to show "the last
+    fact sent", and a day's fact isn't sent until fact_hour (10am), so from
+    midnight to ten the card printed yesterday's fact under "today in books"
+    (fix brief #9). Chosen here, it is stored with ``notified: False`` so the
+    10am tick still pushes it — the same fact, once.
+    """
+    if prefs is not None and not prefs.fact_enabled:
+        return None
+    find = select(DailyFact).where(DailyFact.user_id == user.id, DailyFact.day == day)
+    row = (await db.execute(find)).scalar_one_or_none()
+    if row is not None:
+        return _public(row.payload)
+    births, general = await hooks_for(day)
+    fact = await _choose_for(db, user.id, day, births, general)
+    if fact is None:
+        return None
+    payload = {k: v for k, v in fact.items() if k != "fact_id"} | {"day": day.isoformat(), "notified": False}
+    try:
+        async with db.begin_nested():
+            db.add(DailyFact(user_id=user.id, day=day, fact_id=fact["fact_id"], payload=payload))
+    except IntegrityError:      # the tick, or another tab, chose it first
+        row = (await db.execute(find)).scalar_one()
+        payload = row.payload
+    return _public(payload)
+
+
 async def deliver_fact(user: User, prefs: NotificationPrefs | None, now: datetime, *, force: bool = False) -> bool:
     """Send this reader's fact for the day if it's due. True if sent.
 
     Claiming the day, choosing and notifying happen in one transaction: any
-    failure keeps nothing, and the next tick tries again (within 12 hours).
+    failure keeps nothing, and the next tick tries again (within 12 hours). A
+    day the shelf card already chose (``notified: False``) is pushed as chosen.
     """
     from app.database import async_session
     from app.services.notification_service import notify
@@ -187,23 +240,26 @@ async def deliver_fact(user: User, prefs: NotificationPrefs | None, now: datetim
         return False
     day = due.date()
     async with async_session() as db:
-        if (await db.execute(select(DailyFact.id).where(
-                DailyFact.user_id == user.id, DailyFact.day == day))).scalar_one_or_none():
-            return False
+        async with db.begin():
+            row = (await db.execute(select(DailyFact).where(
+                DailyFact.user_id == user.id, DailyFact.day == day).with_for_update())).scalar_one_or_none()
+            if row is not None:
+                # Rows from before the flag existed were all pushed when made.
+                if row.payload.get("notified", True):
+                    return False
+                row.payload = {**row.payload, "notified": True}
+                n = await notify(db, user.id, TIER_DIGEST, "daily_fact", payload=_public(row.payload))
+                return n is not None
     births, general = await hooks_for(day)      # network, outside any transaction
 
     async with async_session() as db:
         async with db.begin():
-            authors = (await db.execute(select(BookEntry.author).where(
-                BookEntry.user_id == user.id, BookEntry.author.isnot(None)))).scalars().all()
-            rows = (await db.execute(select(DailyFact.fact_id, DailyFact.payload).where(
-                DailyFact.user_id == user.id).order_by(DailyFact.day.desc()))).all()
-            history = [{"fact_id": fid, "kind": (p or {}).get("kind")} for fid, p in rows]
-            fact = choose(day, list(authors), history, births, general)
+            fact = await _choose_for(db, user.id, day, births, general)
             if fact is None:
                 return False
             payload = {k: v for k, v in fact.items() if k != "fact_id"} | {"day": day.isoformat()}
-            db.add(DailyFact(user_id=user.id, day=day, fact_id=fact["fact_id"], payload=payload))
+            db.add(DailyFact(user_id=user.id, day=day, fact_id=fact["fact_id"],
+                             payload=payload | {"notified": True}))
             await db.flush()      # IntegrityError = another worker got here first
             n = await notify(db, user.id, TIER_DIGEST, "daily_fact", payload=payload)
     return n is not None

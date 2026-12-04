@@ -107,12 +107,35 @@ async def test_status_respected_on_create(client):
     assert body["finished_at"] is None
 
 
-async def test_finished_default_sets_finished_at(client):
+async def test_finished_without_a_date_stays_undated(client):
+    """Fix brief #8: shelving a finished book doesn't invent today as its finish
+    date — it may have been read months ago. Only the reader's date is kept."""
     headers = await _auth(client)
     r = await _create(client, headers)  # default status = finished
     body = r.json()
     assert body["status"] == "finished"
-    assert body["finished_at"] == dt.date.today().isoformat()
+    assert body["finished_at"] is None
+
+    r = await _create(client, headers, title="Dated", finished_at="2026-04-02")
+    assert r.json()["finished_at"] == "2026-04-02"
+
+
+async def test_only_an_open_book_is_finished_today(client):
+    """Fix brief #8: marking a book finished stamps today only when it was open
+    (reading/paused) — that reader is finishing it now. From the TBR pile, or on
+    an edit of a book that was never open, the date stays the reader's to give."""
+    headers = await _auth(client)
+    tbr = (await _create(client, headers, title="Pile", status="want_to_read")).json()["id"]
+    r = await client.patch(f"/api/entries/{tbr}/status", json={"status": "finished"}, headers=headers)
+    assert r.json()["finished_at"] is None
+
+    tbr2 = (await _create(client, headers, title="Pile 2", status="want_to_read")).json()["id"]
+    r = await client.put(f"/api/entries/{tbr2}", json={"status": "finished"}, headers=headers)
+    assert r.json()["finished_at"] is None
+
+    open_ = (await _create(client, headers, title="Open", status="reading")).json()["id"]
+    r = await client.put(f"/api/entries/{open_}", json={"status": "finished"}, headers=headers)
+    assert r.json()["finished_at"] == dt.date.today().isoformat()
 
 
 async def test_full_fields_persist(client):
@@ -434,7 +457,8 @@ async def test_reread_preserves_finished_at(client):
     reads as celebratory.
     """
     headers = await _auth(client)
-    entry_id = (await _create(client, headers, status="finished")).json()["id"]
+    entry_id = (await _create(client, headers, status="finished",
+                              finished_at="2026-03-14")).json()["id"]
     finished_on = (await client.get(f"/api/entries/{entry_id}", headers=headers)).json()["finished_at"]
     assert finished_on is not None
 
@@ -461,7 +485,7 @@ async def test_only_reread_keeps_the_finish_date(client):
         if value == "finished":
             continue
         entry_id = (await _create(client, headers, title=f"Book {value}",
-                                  status="finished")).json()["id"]
+                                  status="finished", finished_at="2026-03-14")).json()["id"]
         r = await client.patch(
             f"/api/entries/{entry_id}/status", json={"status": value}, headers=headers
         )
@@ -506,8 +530,9 @@ async def test_reread_keeps_finish_date_on_the_edit_path_too(client):
     an edit — the kind of split that makes the loss look random to the reader.
     """
     headers = await _auth(client)
-    created = (await _create(client, headers, status="finished")).json()
+    created = (await _create(client, headers, status="finished", finished_at="2026-03-14")).json()
     finished_on = created["finished_at"]
+    assert finished_on == "2026-03-14"
 
     r = await client.put(
         f"/api/entries/{created['id']}",
@@ -583,3 +608,21 @@ async def test_recalc_arriving_mid_flight_is_deferred_not_dropped(monkeypatch):
     assert computed == [user_id, user_id], "the mid-flight write never got its own recalc"
     assert user_id not in background._recalc_running
     assert user_id not in background._recalc_pending
+
+
+async def test_an_already_finished_book_can_be_given_its_arc(client):
+    """Fix brief #7: the three-beat arc is reachable for a book shelved as
+    finished (or reread) — its date and status survive, and it counts as an arc."""
+    headers = await _auth(client)
+    arc = {"start_emotion_slug": "dread", "middle_emotion_slug": "shock",
+           "end_emotion_slug": "catharsis", "thought": "", "intensity": 8}
+    for status in ("finished", "reread"):
+        e = (await _create(client, headers, title=f"Arc {status}", status=status,
+                           finished_at="2026-04-02",
+                           emotions=[{"emotion_id": "dread", "strength": 8}])).json()
+        r = await client.post(f"/api/entries/{e['id']}/finish", json=arc, headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["status"] == status
+        assert body["finished_at"] == "2026-04-02"
+        assert (body["arc_start_emotion_id"], body["arc_end_emotion_id"]) == ("dread", "catharsis")

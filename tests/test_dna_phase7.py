@@ -215,8 +215,9 @@ def test_earned_column_is_the_mirror_image_of_locked():
     """Every gate is either earned or locked — never both, never neither —
     except seasonality, which is locked until 12 months regardless of count."""
     from app.services.dna_insights import GATES
+    # dnf_count: abandonment's second gate (three books put down) — #6.
     ctx = {"book_count": 12, "tagged_count": 12, "arc_count": 6, "dnf_stated_count": 0,
-           "blind_spots": [], "range": {"distinct": 3, "entropy": 0.3},
+           "dnf_count": 3, "blind_spots": [], "range": {"distinct": 3, "entropy": 0.3},
            "intensity_signature": {"share_high": 0.1, "variance": 3.0},
            "stated": None, "abandonment": None, "arc": None, "top_pair": None,
            "rare": [], "drift": 0.0, "has_two_snapshots": False,
@@ -402,3 +403,40 @@ def test_every_gate_population_key_is_produced(monkeypatch):
         assert isinstance(seen[key], int) and seen[key] >= 0
 
     assert seen["dnf_stated_count"] == 3
+
+
+# ── Fix brief #6: "Abandonment" REACHED with one book set down ──
+
+def _register(res):
+    return ({e["category"] for e in res["earned"]},
+            {l["category"]: l for l in res["locked"]})
+
+
+def test_abandonment_is_not_earned_without_books_put_down():
+    """Ten tagged books clear the abandonment gate's first condition, but the
+    claim is about books put down, and the signal needs three of them. One set
+    down (and no reason given) must read as not yet, with that count shown."""
+    sigs = [sig([e]) for e in ["grief", "joy", "awe", "dread", "comfort"] * 2] \
+        + [sig([], status="abandoned")]
+    earned, locked = _register(build_dna(sigs, insight_limit=99))
+    assert "abandonment" not in earned
+    row = locked["abandonment"]
+    assert (row["have"], row["need"]) == (1, S.ABANDONMENT_MIN_DNF)
+    assert "set down" in row["reason"]
+
+
+def test_abandonment_is_earned_once_enough_books_are_put_down():
+    sigs = [sig([e]) for e in ["grief", "joy", "awe", "dread", "comfort"] * 2] \
+        + [sig(["grief"], status="abandoned") for _ in range(3)]
+    earned, locked = _register(build_dna(sigs, insight_limit=99))
+    assert "abandonment" in earned and "abandonment" not in locked
+
+
+def test_no_category_is_earned_while_one_of_its_conditions_is_unmet():
+    """The class of #6: every second condition is checked before 'earned'."""
+    from app.services import dna_insights as DI
+    for cat, (key, need) in DI.SECOND_GATES.items():
+        ctx = {"tagged_count": 99, "arc_count": 99, "dnf_stated_count": 99, key: need - 1}
+        _, locked, earned = DI.generate_insights(ctx)
+        assert cat not in {e["category"] for e in earned}, cat
+        assert cat in {l["category"] for l in locked}, cat

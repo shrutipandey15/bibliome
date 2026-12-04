@@ -29,13 +29,32 @@ def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
         raise InvalidCursor(f"Malformed pagination cursor: {cursor!r}")
 
 
-def _default_finished_at(status: str, finished_at: date | None) -> date | None:
-    """A finished book needs a finished_at so the calendar/mirror can key on it
-    (P5-7). If the client didn't supply one, default to today; non-finished
-    statuses carry no finish date.
+def entry_intensity(strengths: list[int], given: int | None) -> int | None:
+    """The one rule for a book's intensity (fix brief #1).
+
+    There is no intensity input: a book's intensity is how hard its strongest
+    feeling landed. So a book with no feeling tagged has NO intensity — not a 5.
+    The old default stored a 5 on every untagged book (TBR adds, imports, a book
+    shelved before tagging) and averaged it in with the real ones. With feelings,
+    an explicit value wins (the finish flow's "final intensity"); otherwise it is
+    the strongest feeling's strength.
     """
-    if status == "finished":
-        return finished_at or date.today()
+    if not strengths:
+        return None
+    return given if given is not None else max(strengths)
+
+
+# A book that was open when it was marked finished is being finished NOW, so
+# today is the reader's own answer. Any other path to "finished" (logging a book
+# read months ago, an edit, an import) has no date unless the reader gives one:
+# stamping today put the logging date on books read long ago, and DNA moments
+# then dated them by it (fix brief #8).
+OPEN_STATUSES = ("reading", "paused")
+
+
+def finished_today_if_open(previous_status: str | None, finished_at: date | None) -> date | None:
+    if finished_at is None and previous_status in OPEN_STATUSES:
+        return date.today()
     return finished_at
 
 
@@ -78,7 +97,7 @@ async def shelve_book(
         book_id=book.id if book else None,
         title=title,
         author=author,
-        cover_url=cover_url,
+        cover_url=cover_url or (book.cover_url if book else None),
         isbn=isbn,
         status="want_to_read",
     )
@@ -96,9 +115,11 @@ async def create_entry(db: AsyncSession, user_id: uuid.UUID, data: EntryCreate) 
         book_id=book.id if book else None,
         title=data.title,
         author=data.author,
-        cover_url=data.cover_url,
+        # A title typed without picking a search result has no cover; the
+        # catalog's own, when it has one, is the same book's (fix brief #15).
+        cover_url=data.cover_url or (book.cover_url if book else None),
         isbn=data.isbn,
-        intensity=data.intensity,
+        intensity=entry_intensity([e.strength for e in data.emotions], data.intensity),
         quote=data.quote,
         notes=data.notes,
         status=status,
@@ -111,7 +132,9 @@ async def create_entry(db: AsyncSession, user_id: uuid.UUID, data: EntryCreate) 
         # status already says where you are, and a stale 61% would contradict it.
         progress=data.progress if status in ("reading", "paused") else None,
         started_at=data.started_at,
-        finished_at=_default_finished_at(status, data.finished_at),
+        # Only what the reader gave: a new entry was not open a moment ago, so
+        # there is no "finished today" to infer (finished_today_if_open).
+        finished_at=data.finished_at,
     )
     db.add(entry)
     await db.flush()  # Get the entry.id
@@ -226,8 +249,9 @@ async def update_entry(
     if not entry:
         return None
 
-    # Update scalar fields
-    update_data = data.model_dump(exclude_unset=True, exclude={"emotions"})
+    previous_status = entry.status
+    # Update scalar fields. Intensity is derived (entry_intensity), set below.
+    update_data = data.model_dump(exclude_unset=True, exclude={"emotions", "intensity"})
     if "other_feeling" in update_data:
         update_data["other_feeling"] = (update_data["other_feeling"] or "").strip() or None
     for field, value in update_data.items():
@@ -244,17 +268,18 @@ async def update_entry(
         book = await resolve_book(db, entry.title, entry.author, entry.isbn, entry.cover_url)
         entry.book_id = book.id if book else None
 
-    # Keep finished_at consistent with status (P5-7): a book that just became
-    # finished gets today's date if none was supplied; clearing to a non-finished
-    # status drops the finish date.
+    # Keep finished_at consistent with status (P5-7): a book that was open and
+    # just became finished gets today's date if none was supplied (see
+    # finished_today_if_open — any other book stays undated until the reader
+    # says); clearing to a non-finished status drops the finish date.
     #
     # `reread` keeps its date, for the same reason it does in
     # `checkin_service.update_status` — a reread is evidence the book WAS
     # finished. Both write paths have to agree, or the history survives a status
     # tap and dies on an edit.
     if "status" in update_data or "finished_at" in update_data:
-        if entry.status == "finished" and entry.finished_at is None:
-            entry.finished_at = date.today()
+        if entry.status == "finished":
+            entry.finished_at = finished_today_if_open(previous_status, entry.finished_at)
         elif (entry.status not in ("finished", "reread")
               and "status" in update_data and "finished_at" not in update_data):
             entry.finished_at = None
@@ -287,6 +312,13 @@ async def update_entry(
             new_emotions.append(entry_emotion)
 
         await db.flush()
+        strengths = [e.strength for e in data.emotions]
+    else:
+        strengths = [e.strength for e in entry.emotions]
+    # Re-derived on every edit, so clearing a book's feelings clears its
+    # intensity and a stale value can't outlive the tags it came from.
+    entry.intensity = entry_intensity(
+        strengths, data.intensity if "intensity" in data.model_fields_set else entry.intensity)
 
     # Flush BEFORE expiring. `expire()` on a dirty instance throws away pending
     # in-memory changes rather than writing them, so an update that touched only
@@ -323,14 +355,18 @@ async def finish_entry(
     middle_slug = canonicalize(middle_slug) or middle_slug
     end_slug = canonicalize(end_slug) or end_slug
 
-    entry.status = "finished"
+    previous_status = entry.status
+    # A reread keeps its status: tracing its arc is not un-rereading it (#7).
+    if entry.status != "reread":
+        entry.status = "finished"
     entry.arc_start_emotion_id = start_slug
     entry.arc_middle_emotion_id = middle_slug
     entry.arc_end_emotion_id = end_slug
     entry.finish_thought = thought
+    # The finish flow always tags its three beats, so the book has feelings and
+    # the reader's final intensity stands.
     entry.intensity = intensity
-    if entry.finished_at is None:
-        entry.finished_at = date.today()
+    entry.finished_at = finished_today_if_open(previous_status, entry.finished_at)
 
     # Add arc emotions that weren't already tagged, but DO NOT overwrite the
     # per-emotion strengths the user set at creation (P2-4). New arc emotions

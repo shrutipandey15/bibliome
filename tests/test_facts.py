@@ -210,8 +210,9 @@ async def test_wikipedia_down_falls_back_to_the_bank(client, world, monkeypatch)
 
     monkeypatch.setattr(fact_service, "hooks_for", down)
     h = await _user(client, "wd")
-    assert await fact_service.run_due_facts(TEN_AM) == 1
+    # The card chooses today's fact itself (fix brief #9), through the same path.
     assert (await client.get("/api/facts/today", headers=h)).json()["kind"] == "bank"
+    assert await fact_service.run_due_facts(TEN_AM) == 0   # bank used up, nothing true to send
 
 
 async def test_hooks_fetch_failure_never_raises(monkeypatch):
@@ -225,3 +226,38 @@ async def test_hooks_fetch_failure_never_raises(monkeypatch):
     fact_service._cache.clear()
     monkeypatch.setattr(fact_service.httpx, "AsyncClient", Boom)
     assert await fact_service.hooks_for(DAY) == ([], [])
+
+
+# ── Fix brief #9: the card shows the reader's own day ─────────────────────────
+
+async def test_card_shows_the_readers_local_day_before_the_ten_am_push(client, world):
+    """At 00:00 IST the card showed yesterday's fact: /facts/today returned the
+    last fact SENT, and today's isn't sent until 10am. It now returns the fact
+    for the reader's local date — chosen on first look — and the 10am push still
+    goes out, once, for that same fact."""
+    from app.services.fact_service import run_due_facts
+
+    h = await _user(client, "ist")
+    await client.patch("/api/notifications/preferences", headers=h, json={"timezone": "Asia/Kolkata"})
+    utc_today = datetime.now(timezone.utc).date()
+    local_day = utc_today + timedelta(days=1)          # just past midnight in IST
+    yesterday_10am_ist = datetime.combine(utc_today, datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=4, minutes=30)
+    assert await run_due_facts(yesterday_10am_ist) == 1
+
+    card = (await client.get("/api/facts/today", params={"day": local_day.isoformat()}, headers=h)).json()
+    assert card["day"] == local_day.isoformat()
+    assert "notified" not in card
+    assert len(world) == 1                              # no early push
+
+    ten_am_ist = yesterday_10am_ist + timedelta(days=1)
+    assert await run_due_facts(ten_am_ist) == 1
+    assert len(world) == 2 and world[1][1]["text"] == card["text"]
+    assert await run_due_facts(ten_am_ist + timedelta(hours=1)) == 0
+    again = (await client.get("/api/facts/today", params={"day": local_day.isoformat()}, headers=h)).json()
+    assert again["text"] == card["text"]
+
+
+async def test_card_day_must_be_a_real_today_somewhere(client, world):
+    h = await _user(client, "farday")
+    far = (datetime.now(timezone.utc).date() + timedelta(days=5)).isoformat()
+    assert (await client.get("/api/facts/today", params={"day": far}, headers=h)).status_code == 400

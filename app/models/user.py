@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, Text, func
+from sqlalchemy import Boolean, DateTime, String, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -67,12 +67,6 @@ class User(Base):
     # from cached_dna_profile because that one is reused as the *public* profile
     # signature — the insights here (abandonment, contradiction) are owner-only.
     cached_dna_v2: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-
-    # Mirror insight cache
-    cached_insight: Mapped[str | None] = mapped_column(Text, nullable=True)
-    cached_insight_week: Mapped[str | None] = mapped_column(String(10), nullable=True)
-    cached_weekly_memory: Mapped[str | None] = mapped_column(Text, nullable=True)
-    cached_weekly_memory_week: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

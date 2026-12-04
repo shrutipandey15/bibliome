@@ -71,8 +71,9 @@ def generate_insight(user: User, entries: list[BookEntry]) -> str | None:
         counts = Counter(tags_last_30)
         top, top_count = counts.most_common(1)[0]
         if top_count / len(tags_last_30) > 0.5:
+            name = _display_name(top)
             return (
-                f"{_display_name(top)} shows up in almost everything you read. "
+                f"{name[:1].upper()}{name[1:]} shows up in almost everything you read. "
                 f"You are not avoiding it — you are sitting with it. That is rare."
             )
 
@@ -95,27 +96,22 @@ def generate_insight(user: User, entries: list[BookEntry]) -> str | None:
     return "Every book you finish is telling us more about you."
 
 
-async def get_or_cache_insight(db: AsyncSession, user: User) -> tuple[str | None, str]:
-    """Return (sentence, week_key), using per-week cache on the user row."""
-    week = current_week_key()
-
-    if user.cached_insight_week == week:
-        return user.cached_insight, week
-
+async def _load(db: AsyncSession, user: User) -> list[BookEntry]:
     result = await db.execute(
         select(BookEntry)
         .options(selectinload(BookEntry.emotions))
         .where(BookEntry.user_id == user.id)
     )
-    entries = list(result.scalars().all())
+    return list(result.scalars().all())
 
-    sentence = generate_insight(user, entries)
 
-    user.cached_insight = sentence
-    user.cached_insight_week = week
-    await db.flush()
-
-    return sentence, week
+# Neither sentence is cached. Both are pure functions of the shelf and today's
+# date, computed from one query — and the per-ISO-week cache they used to sit
+# behind was never invalidated when the shelf changed, so a reader who tagged
+# catharsis on Tuesday was told until Sunday that she never had (fix brief #3).
+async def current_insight(db: AsyncSession, user: User) -> tuple[str | None, str]:
+    """Return (sentence, week_key)."""
+    return generate_insight(user, await _load(db, user)), current_week_key()
 
 
 def _period_phrase(days_ago: int) -> str:
@@ -178,40 +174,30 @@ def generate_weekly_memory(entries: list[BookEntry]) -> str | None:
                 old_grief_entries.append((e, ts))
 
     if old_grief_entries:
-        # Any catharsis tagged since d60?
+        e, ts = old_grief_entries[0]
+        # "You have not tagged catharsis since" is a claim about the reader's own
+        # tagging, so a book counts if it was READ after this one or TAGGED after
+        # it (the latest write to the entry). Checking only the read date missed
+        # catharsis tagged today on a book read earlier, and told a reader with
+        # four catharsis books that she had none (fix brief #3).
         catharsis_since = any(
-            _ts(e) >= d60 and any(canonicalize(em.emotion_id) == "catharsis" for em in e.emotions)
-            for e in entries
+            max(_ts(x), x.updated_at or x.created_at) > ts
+            and any(canonicalize(em.emotion_id) == "catharsis" for em in x.emotions)
+            for x in entries
         )
         if not catharsis_since:
-            e, ts = old_grief_entries[0]
             days_ago = (now - ts).days
+            # Feelings by their vocabulary names ("heartbreak"), never a slug or
+            # a capitalised label the reader has never seen in the picker.
             return (
-                f"You finished {e.title} {_period_phrase(days_ago)} ago and tagged Grief. "
-                f"You have not tagged Catharsis since. Are you still carrying it?"
+                f"You finished {e.title} {_period_phrase(days_ago)} and tagged "
+                f"{_display_name('grief')}. You have not tagged "
+                f"{_display_name('catharsis')} since. Are you still carrying it?"
             )
 
     return None
 
 
-async def get_or_cache_weekly_memory(db: AsyncSession, user: User) -> tuple[str | None, str]:
-    """Return (memory, week_key), cached per ISO week on the user row."""
-    week = current_week_key()
-
-    if user.cached_weekly_memory_week == week:
-        return user.cached_weekly_memory, week
-
-    result = await db.execute(
-        select(BookEntry)
-        .options(selectinload(BookEntry.emotions))
-        .where(BookEntry.user_id == user.id)
-    )
-    entries = list(result.scalars().all())
-
-    memory = generate_weekly_memory(entries)
-
-    user.cached_weekly_memory = memory
-    user.cached_weekly_memory_week = week
-    await db.flush()
-
-    return memory, week
+async def current_weekly_memory(db: AsyncSession, user: User) -> tuple[str | None, str]:
+    """Return (memory, week_key). Not cached — see current_insight."""
+    return generate_weekly_memory(await _load(db, user)), current_week_key()

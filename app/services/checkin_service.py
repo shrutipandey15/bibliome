@@ -1,11 +1,11 @@
 import uuid
-from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.book_entry import BookEntry
 from app.models.entry_checkin import EntryCheckin
+from app.services.entry_service import finished_today_if_open
 
 
 async def get_owned_entry(
@@ -49,9 +49,12 @@ async def create_checkin(
 async def update_status(
     db: AsyncSession, entry: BookEntry, status: str
 ) -> BookEntry:
+    previous_status = entry.status
     entry.status = status
     # Keep finished_at consistent so the calendar/mirror key correctly (P5-7):
-    # entering 'finished' stamps today if unset; leaving it drops the date.
+    # entering 'finished' from an open book stamps today if unset (a book
+    # finished from the TBR pile was not necessarily finished today, so it stays
+    # undated — fix brief #8); leaving it drops the date.
     #
     # `reread` is the exception, and it has to be. A reread is evidence the book
     # WAS finished, not evidence it wasn't — clearing the date on the way in
@@ -59,8 +62,7 @@ async def update_status(
     # a status change the reader would read as celebratory. Every other
     # non-finished status genuinely means "not finished", so it still clears.
     if status == "finished":
-        if entry.finished_at is None:
-            entry.finished_at = date.today()
+        entry.finished_at = finished_today_if_open(previous_status, entry.finished_at)
     elif status != "reread":
         entry.finished_at = None
     await db.flush()

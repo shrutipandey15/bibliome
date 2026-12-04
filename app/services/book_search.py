@@ -42,6 +42,9 @@ class BookResult:
     _score: float = field(default=0.0, repr=False)
     _source: str = field(default="", repr=False)
     _isbn_10: str | None = field(default=None, repr=False)
+    # From a "(Twisted, #1)" title suffix (fix brief #15). None when there's none.
+    series: str | None = None
+    series_index: str | None = None
 
 _NOISE_RE = re.compile(r"[^\w\s]", re.UNICODE)
 
@@ -73,6 +76,65 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+# ── Cleaning a raw result (fix brief #14, #15) ──
+
+# "Twisted Love (Twisted, #1)", "The Hero of Ages (Mistborn #3)": Goodreads-style
+# series suffixes the sources leave in the title. Kept as series metadata, not as
+# part of the book's name — otherwise it lands on the shelf as the title.
+_SERIES_RE = re.compile(r"\s*\(\s*([^()#]+?)\s*,?\s*#\s*(\d+(?:\.\d+)?)\s*\)\s*$")
+
+# Edition noise in a title. The same book in large print, or "a novel", is the
+# same book: stripped for the edition-merge key, so the variants fold into one
+# result and the original's own title is the one shown.
+_EDITION_RE = re.compile(
+    r"\s*[\(\[]?\s*(large print( edition)?|unabridged|abridged|a novel|"
+    r"illustrated edition|annotated edition|deluxe edition|reprint edition)\s*[\)\]]?\s*$",
+    re.I)
+
+# Not the book: guides, summaries and study aids about it. "SparkNotes for 1984"
+# outranked by nothing, because it does contain the query.
+_STUDY_AID_RE = re.compile(
+    r"\b(sparknotes|cliffsnotes|cliff'?s notes|study guide|reading guide|teaching guide|"
+    r"literature guide|summary (of|and|&) analysis|summary of|analysis of|book analysis|"
+    r"quicklet|bookrags|shmoop|course hero|workbook for|notes on)\b", re.I)
+_STUDY_AID_AUTHOR_RE = re.compile(r"\b(spark ?(notes|publishing)|cliffs ?notes|bookrags|shmoop|course hero|"
+                                  r"supersummary|instaread|bright summaries)\b", re.I)
+
+
+def clean_author(author: str | None) -> str | None:
+    """Drop a word repeated back to back: "George George Orwell" (a source's
+    glitch) → "George Orwell". Only immediate repeats, so "Ford Madox Ford" is
+    untouched."""
+    if not author:
+        return author
+    words = author.split()
+    out = [w for i, w in enumerate(words) if i == 0 or w.lower() != words[i - 1].lower()]
+    return " ".join(out)
+
+
+def split_series(title: str) -> tuple[str, str | None, str | None]:
+    m = _SERIES_RE.search(title)
+    if not m:
+        return title, None, None
+    return title[:m.start()].strip(), m.group(1).strip(), m.group(2)
+
+
+def _is_study_aid(r: "BookResult") -> bool:
+    return bool(_STUDY_AID_RE.search(r.title or "") or _STUDY_AID_AUTHOR_RE.search(r.author or ""))
+
+
+def _edition_key(title: str) -> str:
+    return normalize(_EDITION_RE.sub("", title))
+
+
+def _clean(r: "BookResult") -> "BookResult":
+    r.title, series, index = split_series(r.title)
+    r.series = r.series or series
+    r.series_index = r.series_index or index
+    r.author = clean_author(r.author)
+    return r
+
+
 def _title_similarity(a: str, b: str) -> float:
     """0.0-1.0 similarity between two strings."""
     return SequenceMatcher(None, normalize(a), normalize(b)).ratio()
@@ -87,6 +149,10 @@ def _is_same_book(a: BookResult, b: BookResult) -> bool:
         # Also check isbn_10 cross-match
         if a._isbn_10 and a._isbn_10 == b._isbn_10:
             return True
+    # Editions of one book ("1984 (Large Print)") by the same author are it.
+    if a.author and b.author and _edition_key(a.title) == _edition_key(b.title) \
+            and _title_similarity(a.author, b.author) > 0.6:
+        return True
     # Fuzzy title + author
     title_sim = _title_similarity(a.title, b.title)
     if title_sim < 0.75:
@@ -356,7 +422,13 @@ def _merge_and_rank(
     """
     merged: list[BookResult] = []
 
-    for result in all_results:
+    # Cleaned first, so a series suffix or a doubled author name can't stop two
+    # copies of one book from merging — and study aids never enter (#14, #15).
+    # Plain editions go first, so an original absorbs its large-print twin
+    # rather than the other way round.
+    cleaned = [_clean(r) for r in all_results if not _is_study_aid(r)]
+    cleaned.sort(key=lambda r: _EDITION_RE.search(r.title) is not None)
+    for result in cleaned:
         matched = False
         for existing in merged:
             if _is_same_book(existing, result):
@@ -379,8 +451,12 @@ def _merge_and_rank(
         if not matched:
             merged.append(result)
 
-    # Score all results
     for r in merged:
+        # No source had a cover: Open Library's by-ISBN image, with
+        # default=false so a book it has no cover for 404s (and the client's
+        # onError falls back to the spine) instead of serving a blank (#15).
+        if not r.cover_url and r.isbn:
+            r.cover_url = f"https://covers.openlibrary.org/b/isbn/{r.isbn}-M.jpg?default=false"
         r._score = _score_result(r, query)
 
     merged.sort(key=lambda r: r._score, reverse=True)
@@ -550,22 +626,12 @@ async def search_books(
         except Exception as e:
             logger.warning("Local search error: %s", e)
 
-    # Check if local results are sufficient
-    q_norm = normalize(query)
-    good_local = [
-        r for r in local_results
-        if _title_similarity(r.title, query) > 0.5
-    ]
-
-    if len(good_local) >= 3:
-        # Local catalog has enough — skip external APIs
-        elapsed = (monotonic() - start) * 1000
-        logger.info("Search '%s': %d local hits (%.0fms) — skipped APIs", query, len(good_local), elapsed)
-        # Still score and rank
-        for r in good_local:
-            r._score = _score_result(r, query)
-        good_local.sort(key=lambda r: r._score, reverse=True)
-        return good_local[:max_results]
+    # No "local is enough" shortcut. The catalog holds whatever past searches
+    # returned, noise included, so three local rows titled "The Guest List" said
+    # nothing about whether Lucy Foley's was among them — and the shortcut then
+    # never asked the outside sources for that title again, so it could only be
+    # found by adding her name (fix brief #13). The outside answer is cached per
+    # query (routers/books.py), so this costs one round trip per distinct query.
 
     # ── Layer 2: External APIs in parallel ──
     external_results: list[BookResult] = []

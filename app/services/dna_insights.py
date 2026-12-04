@@ -458,6 +458,29 @@ GATE_POPULATION: dict[str, str] = {
 }
 
 
+# A gate's SECOND condition: (ctx key, minimum). A category with one is neither
+# earned nor unlocked until both its population (GATE_POPULATION) and this are
+# met. Abandonment counts books with a feeling — enough to compare rates — but it
+# is a claim about books put down, and its signal needs ABANDONMENT_MIN_DNF of
+# them. Gating on the first alone marked "Abandonment" REACHED for a reader with
+# one book set down (fix brief #6).
+SECOND_GATES: dict[str, tuple[str, int]] = {
+    "abandonment": ("dnf_count", sig.ABANDONMENT_MIN_DNF),
+}
+SECOND_GATE_UNITS: dict[str, str] = {
+    "abandonment": "books you've set down",
+}
+
+
+def _second_gate_short(ctx: dict, category: str) -> tuple[int, int] | None:
+    """(have, need) when the category's second condition is unmet, else None."""
+    if category not in SECOND_GATES:
+        return None
+    key, need = SECOND_GATES[category]
+    have = ctx.get(key, 0)
+    return (have, need) if have < need else None
+
+
 def _population(ctx: dict, category: str) -> int:
     """How many books could have supplied THIS category's evidence.
 
@@ -499,7 +522,7 @@ def generate_insights(ctx: dict, *, limit: int = 4) -> tuple[list[dict], list[di
     by_cat: dict[str, list[InsightTemplate]] = {}
     for t in REGISTRY:
         if not t.signed_off or _population(ctx, t.category) < t.min_n \
-                or not t.applicable(ctx):
+                or _second_gate_short(ctx, t.category) or not t.applicable(ctx):
             continue
         by_cat.setdefault(t.category, []).append(t)
 
@@ -527,8 +550,12 @@ def generate_insights(ctx: dict, *, limit: int = 4) -> tuple[list[dict], list[di
         gate = GATES.get(cat)
         if gate is None:
             continue
-        if _population(ctx, cat) < gate and cat not in shown:
+        if cat in shown:
+            continue
+        if _population(ctx, cat) < gate:
             locked.append(_locked_row(cat, gate, _population(ctx, cat)))
+        elif (short := _second_gate_short(ctx, cat)):
+            locked.append(_second_gate_row(cat, *short))
     # Seasonality is always locked this pass, even past 25 books (it needs the 12
     # months of history no book count can stand in for).
     if "seasonality" not in {l["category"] for l in locked}:
@@ -540,7 +567,7 @@ def generate_insights(ctx: dict, *, limit: int = 4) -> tuple[list[dict], list[di
         if gate is None or cat == "seasonality":
             continue
         have = _population(ctx, cat)
-        if have >= gate:
+        if have >= gate and not _second_gate_short(ctx, cat):
             earned.append(_earned_row(cat, gate, have))
 
     return unlocked, locked, earned
@@ -569,6 +596,16 @@ def _locked_row(cat: str, need: int, have: int) -> dict:
                 "have": None, "need": need}
     return {"category": cat, "label": label, "opens": opens,
             "unlocks_at": reason, "reason": reason,
+            "have": have, "need": need}
+
+
+def _second_gate_row(cat: str, have: int, need: int) -> dict:
+    """A 'Not yet' row for a category past its first gate but not its second.
+    `have`/`need` count the second condition's population, so 'you have 1'
+    sits beside '3 books you've set down'."""
+    reason = f"{need} {SECOND_GATE_UNITS[cat]}"
+    return {"category": cat, "label": GATE_LABELS.get(cat, cat.replace("_", " ").title()),
+            "opens": GATE_OPENS.get(cat, ""), "unlocks_at": reason, "reason": reason,
             "have": have, "need": need}
 
 
@@ -643,7 +680,11 @@ def build_dna(
     """
     # Drop the pile before anything counts rows or averages intensity.
     sigs = sig.opened_only(sigs)
-    book_count = len(sigs)
+    # The shelf's two headline figures, from the one definition every surface
+    # shares (dna_signals.reading_figures) — DNA "The read" prints these.
+    figures = sig.reading_figures((s.status, s.intensity) for s in sigs)
+    book_count = figures["books_read"]
+    avg_intensity = figures["avg_intensity"]
     # Every signal below reads one of these two lists, and which one it reads is
     # the whole editorial decision above.
     vector_sigs = sigs + (journal_sigs or [])
@@ -669,6 +710,7 @@ def build_dna(
         return {
             "enough": False,
             "book_count": book_count,
+            "avg_intensity": avg_intensity,
             "tagged_count": len(tagged),
             "needed": MIN_BOOKS_FOR_DNA,
             "message": f"{len(tagged)} books with a feeling logged. "
@@ -752,6 +794,8 @@ def build_dna(
         # This claim's own denominator: books put down WITH a stated reason. Not
         # tagged_count — see GATE_POPULATION.
         "dnf_stated_count": dnf_tally["stated"] if dnf_tally else 0,
+        # Books put down, reason or not — abandonment's second gate (SECOND_GATES).
+        "dnf_count": sum(1 for s in sigs if s.status in sig._DNF_STATUSES),
         "arc": sig.arc_shape(sigs),
         "drift": drift_val,
         "has_two_snapshots": snapshot_count >= 2,
@@ -771,6 +815,7 @@ def build_dna(
     return {
         "enough": True,
         "book_count": book_count,
+        "avg_intensity": avg_intensity,
         "tagged_count": len(tagged),
         # Books per register. Computed for `ctx` above and returned here too:
         # leaving it out of the payload was silently costing every card its

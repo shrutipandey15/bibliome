@@ -134,7 +134,7 @@ async def import_entries(db: AsyncSession, user_id, books: list[dict]) -> tuple[
             isbn=b["isbn"],
             status=b["status"],
             finished_at=b["finished_at"],
-            intensity=5,
+            # No feelings, so no intensity (entry_service.entry_intensity).
         ))
         seen |= keys
         imported += 1
