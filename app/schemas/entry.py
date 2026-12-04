@@ -20,6 +20,9 @@ VerdictReason = Literal["ending_let_me_down", "overhyped", "didnt_connect", "bad
 
 # The picker's "something else…" free text.
 MAX_OTHER_FEELING_CHARS = 80
+# The family open when "something else…" was typed (app/utils/emotions FAMILY_*).
+FeelingFamily = Literal["it broke me", "it hooked me", "it held me", "it lit me up",
+                        "it got my heart", "it opened my eyes"]
 
 # Why a book was abandoned. Only meaningful when status == "abandoned".
 DnfReason = Literal["bored", "too_much", "badly_written", "wrong_time", "lost_me", "drifted"]
@@ -80,6 +83,8 @@ class EntryCreate(BaseModel):
     verdict_reason: VerdictReason | None = None
     dnf_reason: DnfReason | None = None
     other_feeling: str | None = Field(default=None, max_length=MAX_OTHER_FEELING_CHARS)
+    other_feeling_family: FeelingFamily | None = None
+    felt_fine: bool | None = None
     # How far in, 0-100. Omitted means "hasn't said" and stays NULL. [F2.8]
     progress: int | None = Field(default=None, ge=0, le=100)
 
@@ -127,6 +132,8 @@ class EntryUpdate(BaseModel):
     verdict_reason: VerdictReason | None = None
     dnf_reason: DnfReason | None = None
     other_feeling: str | None = Field(default=None, max_length=MAX_OTHER_FEELING_CHARS)
+    other_feeling_family: FeelingFamily | None = None
+    felt_fine: bool | None = None
     # How far in, 0-100. Omitted means "hasn't said" and stays NULL. [F2.8]
     progress: int | None = Field(default=None, ge=0, le=100)
 
@@ -155,6 +162,8 @@ class EntryResponse(BaseModel):
     verdict_reason: VerdictReason | None = None
     dnf_reason: DnfReason | None = None
     other_feeling: str | None = None
+    other_feeling_family: FeelingFamily | None = None
+    felt_fine: bool = False
     progress: int | None = None
     arc_start_emotion_id: str | None = None
     arc_middle_emotion_id: str | None = None

@@ -99,6 +99,8 @@ def _entry_to_response(entry) -> EntryResponse:
         verdict_reason=entry.verdict_reason,
         dnf_reason=entry.dnf_reason,
         other_feeling=entry.other_feeling,
+        other_feeling_family=entry.other_feeling_family,
+        felt_fine=entry.felt_fine,
         progress=entry.progress,
         arc_start_emotion_id=entry.arc_start_emotion_id,
         arc_middle_emotion_id=entry.arc_middle_emotion_id,

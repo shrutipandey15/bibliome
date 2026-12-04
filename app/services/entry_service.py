@@ -127,7 +127,9 @@ async def create_entry(db: AsyncSession, user_id: uuid.UUID, data: EntryCreate) 
         # A disappointment reason only belongs to a book that disappointed.
         verdict_reason=data.verdict_reason if data.verdict in ("mixed", "not_for_me") else None,
         dnf_reason=data.dnf_reason,
-        other_feeling=(data.other_feeling or "").strip() or None,
+        other_feeling=(other := (data.other_feeling or "").strip() or None),
+        other_feeling_family=data.other_feeling_family if other else None,
+        felt_fine=bool(data.felt_fine) and not data.emotions,
         # Only an open book carries a progress figure — on a finished one the
         # status already says where you are, and a stale 61% would contradict it.
         progress=data.progress if status in ("reading", "paused") else None,
@@ -319,6 +321,11 @@ async def update_entry(
     # intensity and a stale value can't outlive the tags it came from.
     entry.intensity = entry_intensity(
         strengths, data.intensity if "intensity" in data.model_fields_set else entry.intensity)
+    # "It was fine" is the answer instead of a feeling, never beside one (#27);
+    # the family only describes the free text it was typed with (#28).
+    entry.felt_fine = bool(entry.felt_fine) and not strengths
+    if not entry.other_feeling:
+        entry.other_feeling_family = None
 
     # Flush BEFORE expiring. `expire()` on a dirty instance throws away pending
     # in-memory changes rather than writing them, so an update that touched only

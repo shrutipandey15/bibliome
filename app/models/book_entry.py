@@ -2,6 +2,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -60,6 +61,13 @@ class BookEntry(Base):
     verdict_reason: Mapped[str | None] = mapped_column(String(24))
     # The reader's own words from the picker's "something else…" (nullable).
     other_feeling: Mapped[str | None] = mapped_column(String(80))
+    # The feeling family the reader had open when they typed it. Not a tag and
+    # never counted — research for the vocabulary: what's missing, and near what.
+    other_feeling_family: Mapped[str | None] = mapped_column(String(24))
+    # "It was fine": an answer that records no feeling. Kept so the form and the
+    # shelf can say so instead of "untagged"; the book stays out of the DNA and
+    # has no intensity, exactly like an untagged one (migration 046).
+    felt_fine: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     # Why a book was abandoned — only set when status == 'abandoned' (nullable).
     dnf_reason: Mapped[str | None] = mapped_column(String(20))
     arc_start_emotion_id: Mapped[str | None] = mapped_column(String(30))

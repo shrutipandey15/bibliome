@@ -181,9 +181,22 @@ def recency_weight(age_days: float, half_life: float | None = None) -> float:
     return math.exp(-_LN2 * max(age_days, 0.0) / (half_life or HALF_LIFE_DAYS))
 
 
+# How much a book's feelings count toward the archetype, by "how did it land?"
+# (fix brief #5). A book that didn't land still made the reader feel things, but
+# those feelings are not where their reading lives: "mixed" votes at half weight
+# and "not for me" not at all. Loved, liked and no answer count in full. Only
+# the archetype vote (climate, season) uses this; the displayed vectors, the
+# portrait and every count still see every tagged book.
+VERDICT_VOTE = {"mixed": 0.5, "not_for_me": 0.0}
+
+
+def vote_weight(sig: "EntrySig") -> float:
+    return VERDICT_VOTE.get(sig.verdict, 1.0)
+
+
 def frequency_vector(
     sigs: list[EntrySig], *, weighted: bool, intensity_weighted: bool = False,
-    now: datetime | None = None, half_life: float | None = None,
+    now: datetime | None = None, half_life: float | None = None, votes: bool = False,
 ) -> dict[str, float]:
     """An emotion vector over the full canonical vocabulary, normalized to sum 1.0 (all-zero if no tags).
 
@@ -205,6 +218,9 @@ def frequency_vector(
     intensely rather than what they read most. On simulated shelves this alone cut
     the archetype win-share spread from 27x to 11x and the exact-tie rate from 5.7%
     to 0.9%.
+
+    votes=True additionally scales each entry by `vote_weight` (VERDICT_VOTE):
+    the archetype vote, not the picture of what was felt.
     """
     now = now or datetime.now(timezone.utc)
     tagged = [s for s in sigs if s.emotions]
@@ -214,6 +230,8 @@ def frequency_vector(
         w = recency_weight((now - sig.ts).days, half_life) if weighted else 1.0
         if intensity_weighted and mean_int > 0:
             w *= sig.intensity / mean_int
+        if votes:
+            w *= vote_weight(sig)
         w /= len(sig.emotions)
         for e in sig.emotions:
             vec[e] += w
@@ -855,6 +873,14 @@ DISCERNING_EXIT_SHARE = 0.55     # enter at DISCERNING_SHARE, leave below this
 SEASON_WINDOW = 6                # the season is the last N tagged books
 SEASON_CONFIRM = 2               # a new season must win this many saves in a row
 SEASON_MIN_BOOKS = 10            # below this the window is most of the shelf
+SEASON_MIN_SPAN_DAYS = 21        # …and the window must span this many days of read dates
+# The echo says a book "pulled you toward" its archetype only when saving it
+# raised that archetype's score by at least the switch margin — the same lead
+# the archetype itself needs to change (fix brief #5). Below it the echo says
+# "reads like". Measured on simulated shelves (12–40 books): with VERDICT_VOTE a
+# "mixed" 3–4/10 book raises its type by a median 0.020 (p90 0.037), a "liked"
+# one 0.040, a "liked" 8–10 0.093; "not for me" raises nothing.
+PULL_MIN_RISE = ARCHETYPE_SWITCH_MARGIN
 TIPPING_GAP = 0.01               # "leaning toward" when a rival is within this
 TIPPING_GAP_PROVISIONAL = 0.02   # …looser while the baseline is a guess
 FIRST_BLIND_SPOT_BOOKS = 15      # a feeling never tagged in the first N+ books
@@ -866,7 +892,9 @@ FIRST_RETURN_MIN_SEEN = 2        # …that had been tagged at least this often
 # DNA shifted" notification across such a change (the same way it does for an
 # edit to the archetype table).
 CLIMATE_RULES = (f"hl{CLIMATE_HALF_LIFE_DAYS}:m{ARCHETYPE_SWITCH_MARGIN}"
-                 f":c{ARCHETYPE_SWITCH_CONFIRM}:dx{DISCERNING_EXIT_SHARE}")
+                 f":c{ARCHETYPE_SWITCH_CONFIRM}:dx{DISCERNING_EXIT_SHARE}"
+                 f":v{VERDICT_VOTE['mixed']}/{VERDICT_VOTE['not_for_me']}"
+                 f":s{SEASON_MIN_SPAN_DAYS}")
 
 _TYPE_ORDER = [t["id"] for t in PERSONALITY_TYPES]
 _DISCERNING_ID = DISCERNING_READER["id"]
@@ -926,7 +954,7 @@ def replay_climate(book_sigs: list[EntrySig],
 
     One step per tagged book, from the MIN_BOOKS_FOR_DNA-th on. At each step the
     archetype vector is what `frequency_vector(weighted, intensity_weighted,
-    half_life=CLIMATE_HALF_LIFE_DAYS)` would give at that book's date over every
+    votes, half_life=CLIMATE_HALF_LIFE_DAYS)` would give at that book's date over every
     book and journal day up to it. Computed incrementally: the recency factor
     `exp(-ln2·(now-ts)/hl)` splits into a per-entry term and a per-step term, and
     the per-step term (like the mean intensity) is common to every entry, so it
@@ -951,7 +979,8 @@ def replay_climate(book_sigs: list[EntrySig],
 
     def term(s: EntrySig) -> float:
         days = (s.ts - t_ref).total_seconds() / 86400.0
-        return math.exp(_LN2 * days / CLIMATE_HALF_LIFE_DAYS) * s.intensity / len(s.emotions)
+        return (math.exp(_LN2 * days / CLIMATE_HALF_LIFE_DAYS) * s.intensity
+                * vote_weight(s) / len(s.emotions))
 
     raw: dict[str, float] = {}
     ji = bi = 0
@@ -1040,10 +1069,22 @@ def replay_climate(book_sigs: list[EntrySig],
     return {"archetype_id": displayed, "scores": scores, "margin": margin, "eras": eras}
 
 
+def _season_can_turn(window: list[EntrySig]) -> bool:
+    """A window can start or turn a season only when its newest book has a read
+    date of its own and its dated books span SEASON_MIN_SPAN_DAYS (#29). An
+    undated book's `ts` is the day it was logged, which says nothing about when
+    it was read."""
+    dated = [s for s in window if s.dated]
+    return (window[-1].dated and len(dated) >= 2
+            and (dated[-1].ts - dated[0].ts).days >= SEASON_MIN_SPAN_DAYS)
+
+
 def replay_season(book_sigs: list[EntrySig]) -> dict:
     """The reading season: the archetype the last SEASON_WINDOW tagged books point
     to, under a SEASON_CONFIRM-save confirmation. Books only — a season is about
-    what the reader has been reading. No time decay inside the window.
+    what the reader has been reading. No time decay inside the window; feelings
+    vote by verdict (VERDICT_VOTE), and only a window that spans real time can
+    move it (_season_can_turn).
 
     Returns {season_id, seasons}; `seasons` oldest first, {id, from, to, books}.
     """
@@ -1053,19 +1094,29 @@ def replay_season(book_sigs: list[EntrySig]) -> dict:
         return out
     current: str | None = None
     cand: str | None = None
+    cand_day = None
     streak = 0
     seasons: list[dict] = []
     for k in range(SEASON_MIN_BOOKS, len(tagged) + 1):
         window = tagged[k - SEASON_WINDOW:k]
-        best = book_archetype_of(window)
         t = tagged[k - 1].ts
+        if not _season_can_turn(window):
+            # Six books logged in an evening are not a season (#29): this save
+            # neither starts nor confirms one, and doesn't break a streak either.
+            if seasons:
+                seasons[-1]["books"] += 1
+            continue
+        best = book_archetype_of(window, votes=True)
         before = current
         if current is None:
             current = best
         elif best is not None and best != current:
-            streak = streak + 1 if cand == best else 1
-            cand = best
-            if streak >= SEASON_CONFIRM:
+            if cand != best:
+                cand, streak, cand_day = best, 0, t.date()
+            streak += 1
+            # …confirmed on a later read day than it began: a turn can't be
+            # made of books logged together (#29).
+            if streak >= SEASON_CONFIRM and t.date() != cand_day:
                 current = best
         else:
             cand, streak = None, 0
@@ -1079,7 +1130,8 @@ def replay_season(book_sigs: list[EntrySig]) -> dict:
     return {"season_id": current, "seasons": seasons}
 
 
-def book_archetype_of(sigs: list[EntrySig], prefer: tuple[str | None, ...] = ()) -> str | None:
+def book_archetype_of(sigs: list[EntrySig], prefer: tuple[str | None, ...] = (),
+                      votes: bool = False) -> str | None:
     """The archetype a handful of books point to on their own — one book for the
     echo, the season window for the season. Intensity-scaled like the climate,
     no time decay. A tie (say a book tagged only "thrill", a primary of two
@@ -1087,7 +1139,8 @@ def book_archetype_of(sigs: list[EntrySig], prefer: tuple[str | None, ...] = ())
     tagged = [s for s in sigs if s.emotions]
     if not tagged:
         return None
-    best, scores, _ = score_archetype(frequency_vector(tagged, weighted=False, intensity_weighted=True))
+    best, scores, _ = score_archetype(
+        frequency_vector(tagged, weighted=False, intensity_weighted=True, votes=votes))
     if best is None:
         return None
     top = scores[best]
@@ -1184,8 +1237,9 @@ def echo_for(entry_id: str | None, book_sigs: list[EntrySig],
     {entry_id, book_type, relation, extra}:
       relation  deepened  — the book points to the reader's own archetype
                 pulled    — it points elsewhere, and saving it raised that score
+                            by PULL_MIN_RISE or more
                 reads_like — anything else (below the DNA gate, or the score
-                             didn't rise; the echo never claims a pull it can't show)
+                             rose by less; the echo never claims a pull it can't show)
       extra     the first that applies of shift, season, first/return/spectrum,
                 leaning — or None.
     """
@@ -1203,7 +1257,8 @@ def echo_for(entry_id: str | None, book_sigs: list[EntrySig],
         relation = "reads_like"
     elif book_type == climate:
         relation = "deepened"
-    elif before["scores"] and after["scores"].get(book_type, 0.0) > before["scores"].get(book_type, 0.0):
+    elif before["scores"] and (after["scores"].get(book_type, 0.0)
+                               - before["scores"].get(book_type, 0.0)) >= PULL_MIN_RISE:
         relation = "pulled"
     elif not before["scores"]:
         relation = "pulled"

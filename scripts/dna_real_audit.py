@@ -52,7 +52,7 @@ async def main() -> None:
         if len(tagged) < sig.MIN_BOOKS_FOR_DNA:
             not_enough += 1
             continue
-        current = sig.frequency_vector(books, weighted=True, intensity_weighted=True)
+        current = sig.frequency_vector(books, weighted=True, intensity_weighted=True, votes=True)
         best, scores, gap = sig.score_archetype(current)
         if best is None:
             abstained += 1

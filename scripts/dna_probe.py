@@ -68,7 +68,7 @@ async def probe(email: str) -> None:
 
     vec_sigs = opened + journal
     print(_rank("AS SHIPPED — recency x intensity (this is your card)",
-                sig.frequency_vector(vec_sigs, weighted=True, intensity_weighted=True)))
+                sig.frequency_vector(vec_sigs, weighted=True, intensity_weighted=True, votes=True)))
     print(_rank("ALL-TIME — one book, one vote, no decay",
                 sig.frequency_vector(vec_sigs, weighted=False)))
 

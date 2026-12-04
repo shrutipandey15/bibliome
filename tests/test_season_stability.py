@@ -19,10 +19,13 @@ FEELINGS = [["thrill", "shock"], ["grief", "haunted"], ["desire", "swoon"], ["co
             ["dread"], ["longing", "grief"], ["catharsis"], ["attachment", "joy"], ["awe"]]
 
 
-def _book(i, feelings, intensity=8):
+def _book(i, feelings, intensity=8, paired=False):
+    # paired: two books per read day, a few days apart — real time for a season
+    # (#29) with a same-day tie in every pair for the ordering to settle.
+    day = DAY + timedelta(days=4 * (i // 2)) if paired else DAY
     return sig.entry_sig({
         "id": str(uuid.uuid4()), "title": f"B{i}", "emotions": feelings, "intensity": intensity,
-        "status": "finished", "finished_at": DAY.date(),
+        "status": "finished", "finished_at": day.date(),
         "created_at": DAY + timedelta(minutes=i),
     })
 
@@ -38,7 +41,7 @@ def test_a_new_save_never_rewrites_the_season_history_before_it():
     shelf = []
     previous = None
     for i in range(40):
-        shelf.append(_book(i, rng.choice(FEELINGS), rng.randint(4, 10)))
+        shelf.append(_book(i, rng.choice(FEELINGS), rng.randint(4, 10), paired=True))
         seasons = sig.replay_season(shelf)["seasons"]
         if previous is not None:
             # Everything already decided stays decided: only the open season may
@@ -46,6 +49,7 @@ def test_a_new_save_never_rewrites_the_season_history_before_it():
             closed_before = [s for s in previous if s["to"] is not None]
             assert seasons[:len(closed_before)] == closed_before
         previous = seasons
+    assert len(previous) >= 2       # seasons really turned, so the check above bit
 
 
 def test_an_echo_never_credits_a_turn_to_a_book_that_points_elsewhere():
@@ -54,7 +58,7 @@ def test_an_echo_never_credits_a_turn_to_a_book_that_points_elsewhere():
     shelf = []
     prev = None
     for i in range(60):
-        shelf.append(_book(i, rng.choice(FEELINGS), rng.randint(4, 10)))
+        shelf.append(_book(i, rng.choice(FEELINGS), rng.randint(4, 10), paired=True))
         state = sig.dna_state(shelf)
         echo = sig.echo_for(shelf[-1].entry_id, shelf, after=state, prev=prev)
         if echo and echo["extra"] and echo["extra"]["kind"] == "season":
