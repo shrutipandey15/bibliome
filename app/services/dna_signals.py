@@ -1191,6 +1191,50 @@ def firsts(book_sigs: list[EntrySig]) -> list[dict]:
     return out
 
 
+def settle_moments(replayed: list[dict], recorded: list[dict], book_sigs: list[EntrySig]) -> list[dict]:
+    """Moments as they happened, from what was recorded plus what is new (#33).
+
+    The replay (`firsts`) re-decides every moment from the whole shelf, so an edit
+    that tags a feeling on an earlier book, or moves a book's date, takes a first
+    away from the book it happened on. Instead:
+
+    - a recorded moment stays on its book while that book still carries the
+      feeling (and exists); otherwise it is gone;
+    - a replayed moment is added only if it doesn't repeat one recorded: one
+      first per feeling, one spectrum, one return per feeling per book. So an
+      edit can add a moment (a feeling tagged for the first time) but never
+      take one from the book it happened on.
+
+    Titles and dates are read from the book as it is now, so a corrected finish
+    date still dates its moment (the #8 rule). Oldest first, like `firsts`.
+    """
+    by_id = {s.entry_id: s for s in opened_only(book_sigs) if s.emotions}
+
+    def holds(m: dict) -> bool:
+        s = by_id.get(m["entry_id"])
+        return s is not None and (m["emotion"] is None or m["emotion"] in s.emotions)
+
+    kept = [m for m in recorded if holds(m)]
+    taken = {("first", m["emotion"]) if m["kind"] == "first" else
+             ("spectrum",) if m["kind"] == "spectrum" else
+             ("return", m["emotion"], m["entry_id"]) for m in kept}
+    for m in replayed:
+        key = (("first", m["emotion"]) if m["kind"] == "first" else
+               ("spectrum",) if m["kind"] == "spectrum" else
+               ("return", m["emotion"], m["entry_id"]))
+        if key not in taken and holds(m):
+            kept.append(m)
+            taken.add(key)
+
+    out = []
+    for m in kept:
+        s = by_id[m["entry_id"]]
+        out.append({"kind": m["kind"], "emotion": m["emotion"], "gap": m.get("gap"),
+                    "entry_id": m["entry_id"], "title": s.title,
+                    "date": s.ts.date().isoformat() if s.dated else None})
+    return sorted(out, key=lambda m: _order_key(by_id[m["entry_id"]]))
+
+
 def dna_state(book_sigs: list[EntrySig], journal_sigs: list[EntrySig] | None = None) -> dict:
     """Climate, season, leaning and moments for a shelf, all from one replay."""
     climate = replay_climate(book_sigs, journal_sigs)

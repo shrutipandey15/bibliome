@@ -101,3 +101,17 @@ async def test_an_entry_saved_without_a_cover_takes_the_catalogs(client):
     r = await client.post("/api/entries", headers={"Authorization": f"Bearer {tok}"},
                           json={"title": "The Hero of Ages", "author": "Brandon Sanderson"})
     assert r.json()["cover_url"] == "https://covers.openlibrary.org/b/id/9-M.jpg"
+
+
+# ── fix brief 2, #37: a title the source cut short ───────────────────────────
+
+def test_a_title_cut_inside_its_brackets_is_closed():
+    """Open Library's own record is "Divergent / Insurgent / Allegiant / Four (4
+    Volumes" — cut at the source. Picked from search, that is what got saved."""
+    (r,) = _merge_and_rank([R("Divergent / Insurgent / Allegiant / Four (4 Volumes", "Veronica Roth")],
+                           "divergent insurgent")
+    assert r.title == "Divergent / Insurgent / Allegiant / Four (4 Volumes)"
+    for whole in ("Four (4 Volumes)", "Dune [Deluxe]", "Twisted Love"):
+        assert bs.close_brackets(whole) == whole
+    assert bs.close_brackets("A [Box (Set") == "A [Box (Set)]"
+    assert bs.close_brackets("Odd ) one") == "Odd ) one"     # a stray closer is left alone

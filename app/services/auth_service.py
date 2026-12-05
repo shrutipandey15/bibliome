@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -178,6 +178,17 @@ async def revoke_refresh_token(db: AsyncSession, token: str) -> None:
         .where(RefreshToken.token == hash_token(token))
         .values(is_revoked=True)
     )
+
+
+async def delete_expired_refresh_tokens(db: AsyncSession, now: datetime) -> int:
+    """Delete refresh tokens past their expiry; returns how many (fix brief 2, #42).
+
+    Revoked tokens that haven't expired stay: they are what reuse detection in
+    validate_refresh_token recognises a replayed, stolen token by. An expired
+    one is refused by its own JWT `exp` before the row is ever consulted.
+    """
+    result = await db.execute(delete(RefreshToken).where(RefreshToken.expires_at < now))
+    return result.rowcount
 
 
 async def revoke_all_refresh_tokens(db: AsyncSession, user_id: uuid.UUID) -> None:

@@ -11,11 +11,13 @@ it. Cache invalidation goes through the single ``invalidate_dna`` helper (B1.3).
 import asyncio
 import logging
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
 from app.database import async_session
 from app.models.user import User
+from app.services.auth_service import delete_expired_refresh_tokens
 from app.services.dna_service import compute_and_cache, maybe_snapshot_and_notify
 from app.services.resonance_service import refresh_matches_for_user
 
@@ -185,3 +187,26 @@ async def run_daily_facts_forever(interval: int = 900) -> None:
             raise
         except Exception as e:
             logger.error("Daily fact job failed: %s", e)
+
+
+async def clean_expired_tokens_forever(interval: int = 6 * 3600, *, sleep=asyncio.sleep,
+                                       now=lambda: datetime.now(timezone.utc)) -> None:
+    """Delete expired refresh tokens every six hours (fix brief 2, #42). They only
+    piled up until someone pressed the admin button. `sleep` and `now` are there
+    so a test can run the schedule on a fake clock.
+
+    ponytail: in-process per worker, like the loops above; a second worker's
+    delete simply finds nothing.
+    """
+    while True:
+        await sleep(interval)
+        try:
+            async with async_session() as db:
+                async with db.begin():
+                    deleted = await delete_expired_refresh_tokens(db, now())
+            if deleted:
+                logger.info("Deleted %d expired refresh token(s)", deleted)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error("Expired token cleanup failed: %s", e)

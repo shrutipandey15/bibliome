@@ -8,12 +8,13 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import String, delete, func, select, text
+from sqlalchemy import String, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.middleware.auth import get_current_user
+from app.services.auth_service import delete_expired_refresh_tokens
 from app.services.moderation import list_open_reports, resolve_target
 from app.services.digest_service import build_for, due_at, missing_copy, period_of, run_due_digests
 from app.models.audit_log import AuditLog
@@ -64,6 +65,9 @@ class DashboardStats(BaseModel):
     db_size_mb: float
     expired_refresh_tokens: int
     catalog_books: int
+    # Median books logged per user with at least one: the total is dominated by
+    # whoever imported most, and the median is the reader it can't move (#43).
+    median_books_per_reader: float
     # Distinct targets with open reports — the moderation tab's badge reads this
     # off the dashboard load rather than paying for a second round trip.
     open_reports: int
@@ -100,6 +104,10 @@ async def dashboard(
 
     total_users = (await db.execute(select(func.count(User.id)))).scalar_one()
     total_entries = (await db.execute(select(func.count(BookEntry.id)))).scalar_one()
+    per_reader = select(func.count(BookEntry.id).label("n")).group_by(BookEntry.user_id).subquery()
+    median_books = (await db.execute(
+        select(func.coalesce(func.percentile_cont(0.5).within_group(per_reader.c.n), 0))
+    )).scalar_one()
     total_echoes = (await db.execute(
         select(func.count(Echo.id))
     )).scalar_one()
@@ -126,11 +134,10 @@ async def dashboard(
     except Exception:
         db_size = 0.0
 
-    # Expired refresh tokens (cleanup candidates)
+    # Expired refresh tokens: what the cleanup deletes. Revoked, unexpired ones
+    # are kept for reuse detection (auth_service.delete_expired_refresh_tokens).
     expired = (await db.execute(
-        select(func.count(RefreshToken.id)).where(
-            (RefreshToken.expires_at < now) | (RefreshToken.is_revoked == True)
-        )
+        select(func.count(RefreshToken.id)).where(RefreshToken.expires_at < now)
     )).scalar_one()
 
     open_reports = (await db.execute(
@@ -148,6 +155,7 @@ async def dashboard(
         entries_last_7d=entries_7d,
         db_size_mb=db_size,
         expired_refresh_tokens=expired,
+        median_books_per_reader=float(median_books),
         catalog_books=catalog_books,
         open_reports=open_reports,
     )
@@ -425,15 +433,10 @@ async def cleanup_tokens(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    """Delete expired and revoked refresh tokens."""
-    now = datetime.now(timezone.utc)
-    result = await db.execute(
-        delete(RefreshToken).where(
-            (RefreshToken.expires_at < now) | (RefreshToken.is_revoked == True)
-        )
-    )
-    count = result.rowcount
-    await _audit(db, admin, "cleanup_tokens", "tokens", None, f"Deleted {count} expired/revoked tokens")
+    """Delete expired refresh tokens now; the scheduled job does the same every
+    six hours (background.clean_expired_tokens_forever)."""
+    count = await delete_expired_refresh_tokens(db, datetime.now(timezone.utc))
+    await _audit(db, admin, "cleanup_tokens", "tokens", None, f"Deleted {count} expired tokens")
     await db.flush()
     return {"deleted": count}
 
@@ -510,8 +513,10 @@ async def catalog_stats(
     verified = (await db.execute(
         select(func.count(Book.id)).where(Book.cover_verified == True)
     )).scalar_one()
+    # Over books a reader added. Every search result is cached here at 0, so
+    # averaging the whole catalog read ~0 while added books sat at 1–2 (#41).
     avg_pop = (await db.execute(
-        select(func.coalesce(func.avg(Book.popularity), 0))
+        select(func.coalesce(func.avg(Book.popularity), 0)).where(Book.popularity > 0)
     )).scalar_one()
 
     # Source breakdown

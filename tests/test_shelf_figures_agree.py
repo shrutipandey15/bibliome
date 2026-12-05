@@ -141,3 +141,26 @@ def test_most_intense_read_has_a_tie_rule():
     hardest = generate_stats(entries)["highest_intensity_book"]
     assert hardest["title"] == "Fourth Wing"
     assert hardest["tied"] == 2
+
+
+async def test_feelings_on_unread_books_are_not_registers_felt(client):
+    """A To Read book can carry a feeling (the API takes one), but it was never
+    read: it isn't a register felt, on /me or towards a milestone. The shelf
+    strip already counted opened books only, so /me said 14/21 beside the
+    shelf's 13/21 (found in the fix brief 2 flows)."""
+    h = await _user(client, "unreadfeelings")
+    nine = ["grief", "thrill", "desire", "swoon", "shock", "longing", "awe", "catharsis", "comfort"]
+    for i, emo in enumerate(nine):
+        r = await client.post("/api/entries", json={
+            "title": f"Read {i}", "status": "finished", "emotions": [{"emotion_id": emo, "strength": 8}],
+        }, headers=h)
+        assert r.status_code == 201, r.text
+    r = await client.post("/api/entries", json={
+        "title": "Someday", "status": "want_to_read", "emotions": [{"emotion_id": "joy", "strength": 9}],
+    }, headers=h)
+    assert r.status_code == 201, r.text
+
+    me = (await client.get("/api/me/profile", headers=h)).json()
+    assert me["registers_felt"] == 9
+    ms = {m["kind"]: m for m in me["milestones"]}
+    assert ms["deep_range"]["achieved"] is False, "the tenth feeling is on a book not yet read"

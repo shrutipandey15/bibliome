@@ -28,17 +28,20 @@ async def lifespan(app: FastAPI):
     # Quiet hours end while the app is closed and nothing else re-checks them,
     # so a deferred notification would never reach the phone at all.
     from app.services.background import (
-        run_daily_facts_forever, run_weekly_digest_forever, sweep_deferred_pushes_forever,
+        clean_expired_tokens_forever, run_daily_facts_forever, run_weekly_digest_forever,
+        sweep_deferred_pushes_forever,
     )
     sweeper = asyncio.create_task(sweep_deferred_pushes_forever())
     digester = asyncio.create_task(run_weekly_digest_forever())
     facter = asyncio.create_task(run_daily_facts_forever())
+    token_cleaner = asyncio.create_task(clean_expired_tokens_forever())
 
     yield
 
     sweeper.cancel()
     digester.cancel()
     facter.cancel()
+    token_cleaner.cancel()
 
     # Release DB pool cleanly on shutdown
     await engine.dispose()

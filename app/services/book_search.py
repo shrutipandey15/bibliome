@@ -127,8 +127,24 @@ def _edition_key(title: str) -> str:
     return normalize(_EDITION_RE.sub("", title))
 
 
+_CLOSER = {"(": ")", "[": "]"}
+
+
+def close_brackets(title: str) -> str:
+    """Close brackets a source left open (fix brief 2, #37): Open Library's own
+    record reads "Divergent / Insurgent / Allegiant / Four (4 Volumes", cut at
+    the source, and it was saved like that. Stray closers are left alone."""
+    stack = []
+    for c in title:
+        if c in _CLOSER:
+            stack.append(_CLOSER[c])
+        elif stack and c == stack[-1]:
+            stack.pop()
+    return title + "".join(reversed(stack))
+
+
 def _clean(r: "BookResult") -> "BookResult":
-    r.title, series, index = split_series(r.title)
+    r.title, series, index = split_series(close_brackets(r.title))
     r.series = r.series or series
     r.series_index = r.series_index or index
     r.author = clean_author(r.author)

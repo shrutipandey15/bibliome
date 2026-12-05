@@ -3,6 +3,7 @@ from app.models.book_entry import BookEntry, EntryEmotion
 from app.models.book import Book
 from app.models.book_aggregate import BookEmotionAggregate
 from app.models.dna_snapshot import DNASnapshot
+from app.models.dna_moment import DNAMoment
 from app.models.refresh_token import RefreshToken
 from app.models.share_token import ShareToken
 from app.models.card import CardCount, CardPreview
@@ -27,6 +28,7 @@ __all__ = [
     "Book",
     "BookEmotionAggregate",
     "DNASnapshot",
+    "DNAMoment",
     "RefreshToken",
     "ShareToken",
     "CardPreview",

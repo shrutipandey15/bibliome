@@ -659,6 +659,7 @@ def build_dna(
     insight_limit: int = 4,
     echo_entry_id: str | None = None,
     prev_state: dict | None = None,
+    moments_record: dict | None = None,
 ) -> dict:
     """The one entry point: turn a reader's entries into the DNA payload (B7.5/B7.6).
 
@@ -697,6 +698,11 @@ def build_dna(
     # order (dna_signals, "Aliveness"). The echo is the same replay with and
     # without the book that was just saved.
     state = sig.dna_state(sigs, journal_sigs)
+    # Moments as recorded where they happened (#33). `moments_record` carries in
+    # "recorded" and gets back "settled", for the caller to store.
+    if moments_record is not None:
+        state["moments"] = sig.settle_moments(state["moments"], moments_record["recorded"], sigs)
+        moments_record["settled"] = state["moments"]
     echo = sig.echo_for(echo_entry_id, sigs, journal_sigs, after=state, prev=prev_state)
     alive_state = sig.compact_state(state)
     if echo:

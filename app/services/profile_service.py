@@ -17,7 +17,7 @@ from app.models.book_entry import BookEntry
 from app.models.collection import Collection
 from app.models.user import User
 from app.services.dna_service import cache_is_current, card_payload, compute_and_cache
-from app.services.shelf_figures import reading_figures
+from app.services.shelf_figures import OPENED_STATUSES, reading_figures
 from app.services.social_service import hidden_author_ids, is_blocked_between
 from app.services.visibility import VIEWER_ANON, VIEWER_MEMBER, VIEWER_OWNER, can_view_profile
 from app.utils.emotions import VALID_SLUGS, canonicalize
@@ -56,7 +56,8 @@ def compute_milestones(entries: list[BookEntry]) -> list[dict]:
     for e in chronological:
         when = e.created_at
         earn("first_book", when)
-        for em in e.emotions:
+        # A feeling on a To Read book was never felt reading it: no register.
+        for em in (e.emotions if (e.status or "finished") in OPENED_STATUSES else ()):
             canon = canonicalize(em.emotion_id)
             if canon:
                 tagged.add(canon)
@@ -260,7 +261,9 @@ def _figures(entries: list[BookEntry]) -> dict:
     registers: set[str] = set()
     set_down = 0
     for e in entries:
-        for em in e.emotions:
+        # Opened books only, like the shelf's own count (a To Read book can carry
+        # a feeling, but it wasn't read).
+        for em in (e.emotions if (e.status or "finished") in OPENED_STATUSES else ()):
             canon = canonicalize(em.emotion_id)
             if canon:
                 registers.add(canon)

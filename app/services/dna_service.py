@@ -15,10 +15,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.book_entry import BookEntry
+from app.models.dna_moment import DNAMoment
 from app.models.dna_snapshot import DNASnapshot
 from app.models.notification import TIER_DIRECT
 from app.models.user import User
@@ -204,6 +206,7 @@ async def compute_and_cache(db: AsyncSession, user: User) -> dict:
     sigs = [sig.entry_sig(r) for r in raw]
     journal_sigs = await _load_journal_sigs(db, user.id)
     ctx = await _snapshot_context(db, user.id)
+    moments = await _moments_record(db, user)
 
     prev = user.cached_dna_v2
     v2 = build_dna(sigs, user.reads_for, journal_sigs=journal_sigs,
@@ -211,7 +214,9 @@ async def compute_and_cache(db: AsyncSession, user: User) -> dict:
                    echo_entry_id=_latest_touched(raw),
                    # What the reader was last shown, if that cache is of this
                    # layer's shape; the echo's extra line is measured against it.
-                   prev_state=(prev or {}).get("alive_state") if is_fresh(prev) else None)
+                   prev_state=(prev or {}).get("alive_state") if is_fresh(prev) else None,
+                   moments_record=moments)
+    await _store_moments(db, user, moments)
     if v2.get("enough"):
         v2["eras"] = _with_books_that_moved(v2["eras"], sigs)
 
@@ -239,6 +244,35 @@ async def compute_and_cache(db: AsyncSession, user: User) -> dict:
     user.dna_dirty = False
     await db.flush()
     return v2
+
+
+async def _moments_record(db: AsyncSession, user: User) -> dict:
+    """What build_dna needs to keep moments where they happened (#33). With
+    nothing recorded yet (a reader's first computation after migration 047),
+    the replay is recorded as the history."""
+    rows = (await db.execute(select(DNAMoment).where(DNAMoment.user_id == user.id))).scalars().all()
+    return {
+        "recorded": [{"kind": r.kind, "emotion": r.emotion, "gap": r.gap, "entry_id": str(r.entry_id)}
+                     for r in rows],
+        "rows": rows,
+    }
+
+
+async def _store_moments(db: AsyncSession, user: User, moments: dict) -> None:
+    """Write the settled moments back: new ones added, ones that no longer hold
+    (the book lost the feeling) deleted."""
+    key = lambda m: (m["kind"], m["emotion"], m["entry_id"])  # noqa: E731
+    settled = {key(m): m for m in moments["settled"]}
+    for r in moments["rows"]:
+        if (r.kind, r.emotion, str(r.entry_id)) not in settled:
+            await db.delete(r)
+    have = {(r.kind, r.emotion, str(r.entry_id)) for r in moments["rows"]}
+    new = [{"user_id": user.id, "entry_id": uuid.UUID(m["entry_id"]), "kind": m["kind"],
+            "emotion": m["emotion"], "gap": m.get("gap")}
+           for k, m in settled.items() if k not in have]
+    if new:
+        # A computation racing this one may have recorded the same moment.
+        await db.execute(pg_insert(DNAMoment).values(new).on_conflict_do_nothing())
 
 
 def _latest_touched(raw: list[dict]) -> str | None:
