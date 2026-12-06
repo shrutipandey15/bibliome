@@ -87,6 +87,8 @@ class EntryCreate(BaseModel):
     felt_fine: bool | None = None
     # How far in, 0-100. Omitted means "hasn't said" and stays NULL. [F2.8]
     progress: int | None = Field(default=None, ge=0, le=100)
+    # Where a set-down book was left, as the reader puts it ("p. 140", "35%").
+    stopped_at: str | None = Field(default=None, max_length=40)
 
     _check_cover = field_validator("cover_url")(_validate_cover)
 
@@ -136,6 +138,9 @@ class EntryUpdate(BaseModel):
     felt_fine: bool | None = None
     # How far in, 0-100. Omitted means "hasn't said" and stays NULL. [F2.8]
     progress: int | None = Field(default=None, ge=0, le=100)
+    stopped_at: str | None = Field(default=None, max_length=40)
+    # Which read this edit is for; omitted means the newest (spec 5c).
+    read_number: int | None = Field(default=None, ge=1)
 
     _check_cover = field_validator("cover_url")(_validate_cover)
 

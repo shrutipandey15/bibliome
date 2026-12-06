@@ -42,6 +42,7 @@ from app.models.user import User
 from app.services.background import recalculate_dna
 from app.services.book_search import bump_popularity
 from app.services.echo_service import create_echo
+from app.services.entry_service import ensure_first_read
 from app.services.import_service import _dedupe_keys
 from app.utils.emotions import EMOTIONS, RETIRED_SLUGS, VALID_SLUGS, canonicalize
 
@@ -439,11 +440,13 @@ async def run(path: Path, user_email: str, commit: bool) -> int:
                 finished_at=e["finished_at"],
                 created_at=e["created_at"],
                 updated_at=e["created_at"],
+                emotions=[EntryEmotion(emotion_id=slug, strength=DEFAULT_STRENGTH)
+                          for slug in e["emotions"]],
             )
+            # Every entry has its Read 1 (migration 048).
+            ensure_first_read(entry)
             db.add(entry)
             await db.flush()
-            for slug in e["emotions"]:
-                db.add(EntryEmotion(entry_id=entry.id, emotion_id=slug, strength=DEFAULT_STRENGTH))
             # Same catalog feed the create-entry endpoint performs.
             await bump_popularity(db, e["title"], e["author"], None, None)
 

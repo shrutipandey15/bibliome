@@ -5,6 +5,7 @@ any kind (blueprint Feature 1). An Echo must be anchored to a book and/or a
 canonical emotion — there is no freeform posting.
 """
 
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -12,6 +13,7 @@ from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.book_entry import BookEntry, EntryRead
 from app.models.echo import Echo, EchoReaction, EchoReply
 from app.models.prompt import Prompt
 from app.models.user import User
@@ -33,6 +35,47 @@ def _book_key(title: str | None, author: str | None) -> str | None:
     if not title:
         return None
     return f"{normalize(title)}|{normalize(author or '')}"
+
+
+_LEADING_ARTICLE = re.compile(r"^(the|a|an) ")
+
+
+def link_key(title: str | None, author: str | None) -> tuple[str, str]:
+    """How an Echo's anchored book is matched to its author's own shelf entry:
+    case, accents, punctuation and a leading article ignored ("The Hobbit" is
+    "hobbit"). Not the catalog's identity function (book_search.normalize), which
+    must keep its article."""
+    t = _LEADING_ARTICLE.sub("", normalize(title or ""))
+    return t, normalize(author or "")
+
+
+def entry_matches(title: str | None, author: str | None,
+                  entries: list[tuple[uuid.UUID, str, str | None]]) -> list[uuid.UUID]:
+    """Every entry (id, title, author) this anchor could be about. An author on
+    only one side doesn't block a match; two different authors do."""
+    if not title:
+        return []
+    t, a = link_key(title, author)
+    hits = []
+    for entry_id, et, ea in entries:
+        kt, ka = link_key(et, ea)
+        if kt == t and (not a or not ka or a == ka):
+            hits.append(entry_id)
+    return hits
+
+
+def match_entry(title: str | None, author: str | None,
+                entries: list[tuple[uuid.UUID, str, str | None]]) -> uuid.UUID | None:
+    """The one entry this anchor is about; None when there is none, and None
+    when there are several (a reader who shelved a book twice) — never a guess."""
+    hits = entry_matches(title, author, entries)
+    return hits[0] if len(hits) == 1 else None
+
+
+async def _current_read_number(db: AsyncSession, entry_id: uuid.UUID) -> int:
+    n = (await db.execute(select(func.max(EntryRead.read_number))
+                          .where(EntryRead.entry_id == entry_id))).scalar_one_or_none()
+    return n or 1
 
 
 def _encode_cursor(echo: Echo) -> str:
@@ -57,6 +100,7 @@ async def create_echo(
     secondary_emotion: str | None,
     visibility: str,
     prompt_id: uuid.UUID | None = None,
+    entry_id: uuid.UUID | None = None,
 ) -> tuple[Echo, str, str | None]:
     """Create an echo. Returns (echo, verdict, reason).
 
@@ -86,6 +130,18 @@ async def create_echo(
         if exists is None:
             raise EchoError("Unknown prompt")
 
+    # The shelf entry this Echo is about (book page spec 5b). The composer names
+    # it when the reader picked one of their own books; otherwise an anchor that
+    # matches exactly one of their entries is linked. Never someone else's entry.
+    own = (await db.execute(select(BookEntry.id, BookEntry.title, BookEntry.author)
+                            .where(BookEntry.user_id == author_id))).all()
+    if entry_id is not None:
+        if entry_id not in {row[0] for row in own}:
+            raise EchoError("Unknown shelf entry")
+    else:
+        entry_id = match_entry(title, book_author, [tuple(r) for r in own])
+    read_number = await _current_read_number(db, entry_id) if entry_id else None
+
     verdict, reason = classify_text(body)
     status = "held" if verdict in (VERDICT_HOLD, VERDICT_CRISIS) else "active"
 
@@ -97,6 +153,8 @@ async def create_echo(
         primary_emotion=prim,
         secondary_emotion=sec,
         prompt_id=prompt_id,
+        entry_id=entry_id,
+        read_number=read_number,
         body=body,
         visibility=visibility,
         status=status,

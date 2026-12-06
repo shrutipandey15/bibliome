@@ -231,7 +231,9 @@ async def test_status_patch_accepts_every_declared_status(client):
             f"/api/entries/{entry_id}/status", json={"status": value}, headers=headers
         )
         assert r.status_code == 200, f"{value}: {r.text}"
-        assert r.json()["status"] == value
+        # 'reread' is an action since reads (book page spec 5c): it starts the
+        # next read, which is being read. Every other status is a state it keeps.
+        assert r.json()["status"] == ("reading" if value == "reread" else value)
 
 
 async def test_status_patch_marks_dna_dirty(client, db, monkeypatch):
@@ -612,12 +614,16 @@ async def test_recalc_arriving_mid_flight_is_deferred_not_dropped(monkeypatch):
 
 async def test_an_already_finished_book_can_be_given_its_arc(client):
     """Fix brief #7: the three-beat arc is reachable for a book shelved as
-    finished (or reread) — its date and status survive, and it counts as an arc."""
+    finished (or reread) — its date and status survive, and it counts as an arc.
+
+    A book logged as 'reread' is one finished read since reads (spec 5c): the
+    earlier reads happened before Bibliome and were never recorded."""
     headers = await _auth(client)
     arc = {"start_emotion_slug": "dread", "middle_emotion_slug": "shock",
            "end_emotion_slug": "catharsis", "thought": "", "intensity": 8}
-    for status in ("finished", "reread"):
-        e = (await _create(client, headers, title=f"Arc {status}", status=status,
+    for logged in ("finished", "reread"):
+        status = "finished"
+        e = (await _create(client, headers, title=f"Arc {logged}", status=logged,
                            finished_at="2026-04-02",
                            emotions=[{"emotion_id": "dread", "strength": 8}])).json()
         r = await client.post(f"/api/entries/{e['id']}/finish", json=arc, headers=headers)

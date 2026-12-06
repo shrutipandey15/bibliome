@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -58,6 +59,14 @@ class Echo(Base):
     prompt_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("prompts.id", ondelete="SET NULL"), nullable=True
     )
+
+    # The author's own shelf entry this Echo is about (migration 049), and which
+    # read of it was current when it was written. SET NULL: deleting a book from
+    # your shelf never deletes something you said in public.
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("book_entries.id", ondelete="SET NULL"), nullable=True,
+        index=True)
+    read_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     body: Mapped[str] = mapped_column(String(500), nullable=False)
     visibility: Mapped[str] = mapped_column(String(20), nullable=False, server_default="community")

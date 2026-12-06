@@ -113,6 +113,10 @@ class BookEntry(Base):
     checkins: Mapped[list["EntryCheckin"]] = relationship(
         "EntryCheckin", back_populates="entry", cascade="all, delete-orphan"
     )
+    # Oldest first. Load with selectinload(BookEntry.reads) — never lazily.
+    reads: Mapped[list["EntryRead"]] = relationship(
+        "EntryRead", cascade="all, delete-orphan", order_by="EntryRead.read_number"
+    )
 
 
 class EntryEmotion(Base):
@@ -139,3 +143,79 @@ class EntryEmotion(Base):
 
     # Relationships
     entry: Mapped["BookEntry"] = relationship("BookEntry", back_populates="emotions")
+
+
+# The fields that belong to one read of a book rather than to the book. They live
+# on EntryRead (the truth) and are copied onto BookEntry for the read that counts
+# (entry_service.project), which is what every DNA, figures and shelf reader uses.
+READ_FIELDS = (
+    "status", "started_at", "finished_at", "progress", "intensity", "quote", "notes",
+    "verdict", "verdict_reason", "felt_fine", "other_feeling", "other_feeling_family",
+    "dnf_reason", "arc_start_emotion_id", "arc_middle_emotion_id", "arc_end_emotion_id",
+    "finish_thought",
+)
+
+
+class EntryRead(Base):
+    """One time through a book (migration 048). Read 1 is the first; a reread
+    adds Read N+1 and never touches the reads before it."""
+    __tablename__ = "entry_reads"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("book_entries.id", ondelete="CASCADE"), nullable=False, index=True)
+    read_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="finished")
+    started_at: Mapped[date | None] = mapped_column(Date)
+    finished_at: Mapped[date | None] = mapped_column(Date)
+    # When this read was set down. Stamped on the way into 'abandoned', never
+    # back-filled: an old set-down has no date and says so.
+    set_down_at: Mapped[date | None] = mapped_column(Date)
+    # Where the reader stopped, as they typed it ("p. 140", "35%"). Optional.
+    stopped_at: Mapped[str | None] = mapped_column(String(40))
+    progress: Mapped[int | None] = mapped_column(Integer)
+    intensity: Mapped[int | None] = mapped_column(Integer)
+    quote: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    verdict: Mapped[str | None] = mapped_column(String(10))
+    verdict_reason: Mapped[str | None] = mapped_column(String(24))
+    felt_fine: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    other_feeling: Mapped[str | None] = mapped_column(String(80))
+    other_feeling_family: Mapped[str | None] = mapped_column(String(24))
+    dnf_reason: Mapped[str | None] = mapped_column(String(20))
+    arc_start_emotion_id: Mapped[str | None] = mapped_column(String(30))
+    arc_middle_emotion_id: Mapped[str | None] = mapped_column(String(30))
+    arc_end_emotion_id: Mapped[str | None] = mapped_column(String(30))
+    finish_thought: Mapped[str | None] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Set only by migration 048 on entries whose status was the old resting
+    # 'reread', so its downgrade can put that status back. Nothing reads it.
+    was_reread: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+
+    __table_args__ = (
+        UniqueConstraint("entry_id", "read_number", name="uq_entry_read_number"),
+        # 'reread' is an action (start the next read), never the state of a read.
+        CheckConstraint(
+            "status IN ('want_to_read','reading','finished','abandoned','paused')",
+            name="check_read_status"),
+        CheckConstraint("intensity IS NULL OR (intensity >= 1 AND intensity <= 10)",
+                        name="check_read_intensity"),
+    )
+
+    emotions: Mapped[list["EntryReadEmotion"]] = relationship(
+        "EntryReadEmotion", cascade="all, delete-orphan", lazy="selectin")
+
+
+class EntryReadEmotion(Base):
+    __tablename__ = "entry_read_emotions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    read_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("entry_reads.id", ondelete="CASCADE"), nullable=False, index=True)
+    emotion_id: Mapped[str] = mapped_column(String(30), nullable=False)
+    strength: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+
+    __table_args__ = (
+        UniqueConstraint("read_id", "emotion_id", name="uq_read_emotion"),
+        CheckConstraint("strength >= 1 AND strength <= 10", name="check_read_strength_range"),
+    )

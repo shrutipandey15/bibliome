@@ -17,6 +17,8 @@ class EchoCreate(BaseModel):
     secondary_emotion: str | None = Field(default=None, max_length=30)
     visibility: Visibility = "community"
     prompt_id: uuid.UUID | None = None  # optional: answer the weekly Prompt (B6.5)
+    # Optional: the author's own shelf entry the anchored book is (spec 5b).
+    entry_id: uuid.UUID | None = None
 
 
 class PromptResponse(BaseModel):
@@ -63,6 +65,9 @@ class EchoResponse(BaseModel):
     # witness signal, not a public popularity number. Counted server-side rather
     # than derived from `replies_preview`, which caps at 2 and would under-report.
     reply_count: int | None = None        # None for non-authors
+    # The author's own shelf entry this echo is about (spec 5b). Author only: it
+    # is an id on a private shelf, so it never leaves with someone else's echo.
+    entry_id: uuid.UUID | None = None
     # Ownership stated outright instead of inferred from "reaction_counts is not
     # None". That inference happens to hold, but it couples every ownership check
     # in the UI (the "yours" pill, self-reaction suppression) to the nullability

@@ -1211,6 +1211,10 @@ def settle_moments(replayed: list[dict], recorded: list[dict], book_sigs: list[E
     by_id = {s.entry_id: s for s in opened_only(book_sigs) if s.emotions}
 
     def holds(m: dict) -> bool:
+        # A moment on an earlier read of a reread book is judged on that read
+        # (dna_service._moments_record), not on the read the DNA now counts.
+        if m.get("held_by_read") is not None:
+            return m["held_by_read"]
         s = by_id.get(m["entry_id"])
         return s is not None and (m["emotion"] is None or m["emotion"] in s.emotions)
 
@@ -1226,13 +1230,20 @@ def settle_moments(replayed: list[dict], recorded: list[dict], book_sigs: list[E
             kept.append(m)
             taken.add(key)
 
+    # A moment kept on an earlier read may be on a book whose counted read has no
+    # feeling at all, so it isn't in by_id; its title is the book's, its date the
+    # read's own finish (never the counted read's).
+    any_by_id = {s.entry_id: s for s in book_sigs}
     out = []
     for m in kept:
-        s = by_id[m["entry_id"]]
+        s = any_by_id.get(m["entry_id"])
+        if s is None:
+            continue
+        date = (m.get("read_date") if m.get("held_by_read") is not None
+                else s.ts.date().isoformat() if s.dated else None)
         out.append({"kind": m["kind"], "emotion": m["emotion"], "gap": m.get("gap"),
-                    "entry_id": m["entry_id"], "title": s.title,
-                    "date": s.ts.date().isoformat() if s.dated else None})
-    return sorted(out, key=lambda m: _order_key(by_id[m["entry_id"]]))
+                    "entry_id": m["entry_id"], "title": s.title, "date": date})
+    return sorted(out, key=lambda m: _order_key(any_by_id[m["entry_id"]]))
 
 
 def dna_state(book_sigs: list[EntrySig], journal_sigs: list[EntrySig] | None = None) -> dict:

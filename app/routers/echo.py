@@ -106,6 +106,7 @@ def _echo_resp(
         reaction_counts=counts,
         reply_count=reply_count,
         is_mine=is_mine,
+        entry_id=echo.entry_id if is_mine else None,
     )
 
 
@@ -152,6 +153,7 @@ async def post_echo(
             secondary_emotion=data.secondary_emotion,
             visibility=data.visibility,
             prompt_id=data.prompt_id,
+            entry_id=data.entry_id,
         )
     except EchoError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

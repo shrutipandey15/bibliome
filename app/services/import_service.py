@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.book_entry import BookEntry
 from app.services.book_identity import resolve_book
 from app.services.book_search import normalize
+from app.services.entry_service import ensure_first_read
 
 # Goodreads "Exclusive Shelf" / StoryGraph "Read Status" → our status vocabulary.
 _STATUS_MAP = {
@@ -126,7 +127,7 @@ async def import_entries(db: AsyncSession, user_id, books: list[dict]) -> tuple[
             skipped += 1
             continue
         book = await resolve_book(db, b["title"], b["author"], b["isbn"])
-        db.add(BookEntry(
+        entry = BookEntry(
             user_id=user_id,
             book_id=book.id if book else None,
             title=b["title"],
@@ -135,7 +136,10 @@ async def import_entries(db: AsyncSession, user_id, books: list[dict]) -> tuple[
             status=b["status"],
             finished_at=b["finished_at"],
             # No feelings, so no intensity (entry_service.entry_intensity).
-        ))
+            emotions=[],
+        )
+        ensure_first_read(entry)
+        db.add(entry)
         seen |= keys
         imported += 1
         if book and b["status"] != "want_to_read":

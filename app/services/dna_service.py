@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.book_entry import BookEntry
+from app.models.book_entry import BookEntry, EntryRead
 from app.models.dna_moment import DNAMoment
 from app.models.dna_snapshot import DNASnapshot
 from app.models.notification import TIER_DIRECT
@@ -28,8 +28,10 @@ from app.services import dna_signals as sig
 from app.services.dna_card import card_payload_from
 from app.services.dna_engine import ARCHETYPE_TABLE_REV, calculate_personality, dna_type_slug_for
 from app.services.dna_insights import build_dna
+from app.services.entry_service import counted_read
 from app.services.journal_service import load_emotion_sources as load_journal_sources
 from app.services.notification_service import notify
+from app.utils.emotions import canonicalize
 
 # The stamp a snapshot carries so a label change can be told apart from a change
 # in our own rules: the archetype table AND the climate's switch rules. A shift
@@ -251,10 +253,34 @@ async def _moments_record(db: AsyncSession, user: User) -> dict:
     nothing recorded yet (a reader's first computation after migration 047),
     the replay is recorded as the history."""
     rows = (await db.execute(select(DNAMoment).where(DNAMoment.user_id == user.id))).scalars().all()
+    # Reads (book page spec 5c). The DNA sees each book through its counted read,
+    # so a new moment belongs to that read. A moment recorded on an EARLIER read
+    # stays while that read still carries its feeling — a reread that doesn't
+    # bring the feeling back doesn't take the first away from the read it
+    # happened on (decision 9.1: firsts stay where they happened).
+    reads = (await db.execute(
+        select(EntryRead).join(BookEntry, BookEntry.id == EntryRead.entry_id)
+        .where(BookEntry.user_id == user.id).order_by(EntryRead.read_number)
+    )).scalars().all()
+    by_entry: dict = {}
+    for r in reads:
+        by_entry.setdefault(r.entry_id, []).append(r)
+    counted = {eid: counted_read(rs).id for eid, rs in by_entry.items()}
+    read_feelings = {r.id: {canonicalize(e.emotion_id) or e.emotion_id for e in r.emotions}
+                     for r in reads}
+    read_dates = {r.id: r.finished_at.isoformat() if r.finished_at else None for r in reads}
+
+    def held_by_read(m: DNAMoment) -> bool | None:
+        if m.read_id is None or m.read_id == counted.get(m.entry_id) or m.read_id not in read_feelings:
+            return None              # judged on the book as the DNA sees it
+        return m.emotion is None or m.emotion in read_feelings[m.read_id]
+
     return {
-        "recorded": [{"kind": r.kind, "emotion": r.emotion, "gap": r.gap, "entry_id": str(r.entry_id)}
+        "recorded": [{"kind": r.kind, "emotion": r.emotion, "gap": r.gap, "entry_id": str(r.entry_id),
+                      "held_by_read": held_by_read(r), "read_date": read_dates.get(r.read_id)}
                      for r in rows],
         "rows": rows,
+        "counted_read": {str(eid): rid for eid, rid in counted.items()},
     }
 
 
@@ -268,7 +294,8 @@ async def _store_moments(db: AsyncSession, user: User, moments: dict) -> None:
             await db.delete(r)
     have = {(r.kind, r.emotion, str(r.entry_id)) for r in moments["rows"]}
     new = [{"user_id": user.id, "entry_id": uuid.UUID(m["entry_id"]), "kind": m["kind"],
-            "emotion": m["emotion"], "gap": m.get("gap")}
+            "emotion": m["emotion"], "gap": m.get("gap"),
+            "read_id": moments["counted_read"].get(m["entry_id"])}
            for k, m in settled.items() if k not in have]
     if new:
         # A computation racing this one may have recorded the same moment.

@@ -38,13 +38,16 @@ from app.services.import_service import MAX_IMPORT_BYTES, import_entries, parse_
 from app.schemas.arc import ArcCardResponse
 from app.schemas.checkin import CheckinCreate, CheckinResponse, StatusUpdate
 from app.services.arc_card_service import get_arc_card
+from app.services.book_view import book_view
 from app.services.entry_service import (
     InvalidCursor,
+    ReadNotFound,
     create_entry,
     delete_entry,
     finish_entry,
     get_entry_by_id,
     list_entries,
+    set_status,
     shelve_book,
     update_entry,
 )
@@ -52,7 +55,6 @@ from app.services.checkin_service import (
     create_checkin,
     get_owned_entry,
     list_checkins,
-    update_status,
 )
 from app.services.aggregate_service import refresh_book_aggregate
 from app.services.background import recalculate_dna, recompute_resonance
@@ -263,6 +265,22 @@ async def get_single_entry(
     return _entry_to_response(entry)
 
 
+@router.get("/{entry_id}/view")
+async def get_entry_view(
+    entry_id: uuid.UUID,
+    read: int | None = Query(default=None, ge=1, description="Read number; newest when omitted"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The book page (read mode): the entry, its reads newest first, the reread
+    comparison, the owner's own Echoes about it and its firsts. Owner only:
+    anyone else gets 404, never 403, so entry ids don't leak."""
+    view = await book_view(db, entry_id, current_user.id, read)
+    if view is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
+    return view
+
+
 @router.put("/{entry_id}", response_model=EntryResponse)
 async def update_existing_entry(
     request: Request,
@@ -279,7 +297,10 @@ async def update_existing_entry(
     previous = await get_entry_by_id(db, entry_id, current_user.id)
     previous_book_id = previous.book_id if previous else None
 
-    entry = await update_entry(db, entry_id, current_user.id, data)
+    try:
+        entry = await update_entry(db, entry_id, current_user.id, data)
+    except ReadNotFound:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Read not found")
     if not entry:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
     current_user.dna_dirty = True
@@ -475,11 +496,9 @@ async def patch_entry_status(
     """
     await entries_limiter.check(request)
 
-    entry = await get_owned_entry(db, entry_id, current_user.id)
+    entry = await set_status(db, entry_id, current_user.id, data.status)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
-
-    await update_status(db, entry, data.status)
     # A status change moves the entry in or out of the engaged set, which changes
     # both the reader's own profile and what the book's aggregate is computed
     # over (B8.3).

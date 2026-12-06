@@ -27,6 +27,10 @@ class DNAMoment(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)      # first | return | spectrum
     emotion: Mapped[str | None] = mapped_column(String(40))            # None for spectrum
     gap: Mapped[int | None] = mapped_column(Integer)                   # books away, for a return
+    # The read it happened on (migration 050): firsts stay with the read, even
+    # after a later read of the same book becomes the one that counts.
+    read_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("entry_reads.id", ondelete="CASCADE"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     # One row per moment, even when two computations for the same reader race
