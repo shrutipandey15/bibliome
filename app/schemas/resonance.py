@@ -58,6 +58,10 @@ class MatchResponse(BaseModel):
     # field here for their name, email, or id at any status.
     handle: str | None = None
     created_at: datetime
+    # Connected matches only: when the letters last moved, and whether one is
+    # waiting for this reader (their own unread notice — never a receipt).
+    last_activity_at: datetime | None = None
+    unread: bool = False
 
 
 class MatchListResponse(BaseModel):

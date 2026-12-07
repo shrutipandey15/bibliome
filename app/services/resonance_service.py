@@ -21,14 +21,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from app.models.book import Book
 from app.models.book_entry import BookEntry, EntryEmotion
-from app.models.notification import TIER_DIRECT
+from app.models.notification import TIER_DIRECT, Notification
 from app.models.reaction_kinds import CHAT_REACTION_KINDS
 from app.models.resonance import (
     STRENGTH_LIGHT,
@@ -414,8 +414,42 @@ async def match_view(db: AsyncSession, match: ResonanceMatch, viewer_id: uuid.UU
             await db.execute(select(User.handle).where(User.id == match.other_id(viewer_id)))
         ).scalar_one_or_none()
         view["handle"] = other
+        if match.thread:
+            view.update(await thread_activity(db, match.thread, viewer_id))
 
     return view
+
+
+async def thread_activity(db: AsyncSession, thread: ResonanceThread, viewer_id: uuid.UUID) -> dict:
+    """For the viewer's list of open letters: when the thread last moved, and
+    whether a letter is waiting for THEM. Unread is the viewer's own unread
+    "a letter arrived" notice for this thread, so it says nothing about whether
+    the other reader has opened anything (no receipts, either way)."""
+    last = (await db.execute(
+        select(func.max(ResonanceMessage.created_at)).where(ResonanceMessage.thread_id == thread.id)
+    )).scalar()
+    unread = (await db.execute(
+        select(Notification.id).where(
+            Notification.user_id == viewer_id,
+            Notification.kind == "resonance_message",
+            Notification.read_at.is_(None),
+            Notification.payload["thread_id"].astext == str(thread.id),
+        ).limit(1)
+    )).first() is not None
+    return {"last_activity_at": last or thread.created_at, "unread": unread}
+
+
+async def mark_thread_read(db: AsyncSession, thread_id: uuid.UUID, viewer_id: uuid.UUID) -> None:
+    """Opening a thread reads its "a letter arrived" notices — the viewer's own
+    state only; nothing about it reaches the other reader."""
+    await db.execute(
+        update(Notification).where(
+            Notification.user_id == viewer_id,
+            Notification.kind == "resonance_message",
+            Notification.read_at.is_(None),
+            Notification.payload["thread_id"].astext == str(thread_id),
+        ).values(read_at=datetime.now(timezone.utc))
+    )
 
 
 # ── The state machine ──

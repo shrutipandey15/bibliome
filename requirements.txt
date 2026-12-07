@@ -10,7 +10,7 @@
 fastapi==0.115.0
 uvicorn[standard]==0.30.0
 sqlalchemy[asyncio]==2.0.35
-asyncpg==0.29.0
+asyncpg==0.30.0  # first release with Python 3.13 support; also fine on 3.12 (Docker, CI)
 alembic==1.13.0
 PyJWT==2.13.0
 # passlib removed: nothing imported it. auth_service calls bcrypt directly, so

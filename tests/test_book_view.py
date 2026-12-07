@@ -388,17 +388,18 @@ async def test_firsts_stay_on_their_read(client):
     profile = (await client.get("/api/dna/profile", headers=h)).json()
     assert {"insight", "haunted"} <= firsts(profile)
 
-    # Read 1 keeps both firsts; Read 2 gets only what first happened on it.
+    # Read 1 keeps both firsts. Read 2, the default view, still shows them, marked
+    # as Read 1's: a reread must not hide the book's firsts (UI brief, 1984 bug).
     one = (await _view(client, h, e["id"], read=1)).json()
-    assert {f["slug"] for f in one["firsts"]} == {"insight", "haunted"}
-    two = (await _view(client, h, e["id"], read=2)).json()
-    assert "insight" not in {f["slug"] for f in two["firsts"]}
+    assert {(f["slug"], f["read_number"]) for f in one["firsts"]} >= {("insight", 1), ("haunted", 1)}
+    for two in ((await _view(client, h, e["id"], read=2)).json(), (await _view(client, h, e["id"])).json()):
+        assert {(f["slug"], f["read_number"]) for f in two["firsts"]} >= {("insight", 1), ("haunted", 1)}
 
     # Editing Read 2 again doesn't move Read 1's firsts.
     await client.put(f"/api/entries/{e['id']}", json={"emotions": _feel(joy=7)}, headers=h)
     await client.get("/api/dna/profile", headers=h)
     one = (await _view(client, h, e["id"], read=1)).json()
-    assert {f["slug"] for f in one["firsts"]} == {"insight", "haunted"}
+    assert {(f["slug"], f["read_number"]) for f in one["firsts"]} >= {("insight", 1), ("haunted", 1)}
 
 
 async def test_an_echos_entry_id_is_for_its_author_only(client):

@@ -57,7 +57,7 @@ EMOTIONS = [
     {"slug": "conflicted",  "family": FAMILY_HEART,  "name": "conflicted",  "phrase": "I shouldn't love this but I do",       "symbol": "🥀", "color": "#6B3A4D", "description": "Loving what you feel you shouldn't — a villain, a dark story. Guilty pleasure."},
     # it opened my eyes
     {"slug": "awe",         "family": FAMILY_EYES,   "name": "awe",         "phrase": "so vast it made me go quiet",          "symbol": "🌌", "color": "#4B7B6B", "description": "Wonder at something vast or grand. You feel small, and go quiet."},
-    {"slug": "recognition", "family": FAMILY_EYES,   "name": "recognition", "phrase": "it knew me",                           "symbol": "🪞", "color": "#4B8E8A", "description": "Being seen. The book that already knew you."},
+    {"slug": "recognition", "family": FAMILY_EYES,   "name": "recognition", "phrase": "it knew me",                           "symbol": "🪞", "color": "#4A86A8", "description": "Being seen. The book that already knew you."},
     {"slug": "insight",     "family": FAMILY_EYES,   "name": "insight",     "phrase": "it changed how I think",               "symbol": "💡", "color": "#5A7A9A", "description": "Ideas that engaged your mind. You learned something, or now see it differently."},
     {"slug": "beauty",      "family": FAMILY_EYES,   "name": "beauty",      "phrase": "the writing was so beautiful",         "symbol": "🖋", "color": "#A08BB8", "description": "Delight in the writing itself — sentences you read twice."},
 ]

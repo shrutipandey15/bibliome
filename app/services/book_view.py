@@ -194,7 +194,10 @@ async def book_view(db: AsyncSession, entry_id: uuid.UUID, user_id: uuid.UUID,
     firsts = []
     for m in moments:
         read = read_of.get(m.read_id) if m.read_id else reads[0]
-        if read is None or read.read_number != selected.read_number or not m.emotion:
+        # Every read view shows the book's firsts; each keeps the read it happened on
+        # (the client labels one from another read). Filtering to the selected read
+        # hid them on a reread, whose newest read opens by default (UI brief, 1984).
+        if read is None or not m.emotion:
             continue
         f = _feeling(m.emotion, 0)
         firsts.append({"slug": f["slug"], "phrase": f["phrase"], "read_number": read.read_number,

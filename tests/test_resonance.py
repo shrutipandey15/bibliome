@@ -371,6 +371,30 @@ async def test_free_text_messaging_both_ways(client):
     assert messages[-1]["is_mine"] is False
 
 
+async def test_open_letters_carry_last_activity_and_the_readers_own_unread(client):
+    """UI brief: the open-letters list shows when a thread last moved and an
+    unread dot — the reader's own state only, cleared by opening the thread."""
+    ha, hb, thread_id = await _connected_thread(client, names=("jon", "kit"))
+
+    def row(resp):
+        [m] = [m for m in resp.json()["matches"] if m["thread_id"] == thread_id]
+        return m
+
+    before = row(await client.get("/api/resonance/matches", headers=ha))
+    assert before["unread"] is False and before["last_activity_at"]
+
+    r = await client.post(f"/api/threads/{thread_id}/messages", json={"body": "a letter"}, headers=hb)
+    assert r.status_code == 201, r.text
+    a_view = row(await client.get("/api/resonance/matches", headers=ha))
+    assert a_view["unread"] is True
+    assert a_view["last_activity_at"] >= before["last_activity_at"]
+    # The sender has nothing waiting, and learns nothing about the reader.
+    assert row(await client.get("/api/resonance/matches", headers=hb))["unread"] is False
+
+    await client.get(f"/api/threads/{thread_id}/messages", headers=ha)
+    assert row(await client.get("/api/resonance/matches", headers=ha))["unread"] is False
+
+
 async def test_after_poll_sees_new_messages_past_the_first_page(client):
     # A poll must keep seeing new mail even once a thread is long — `after`
     # reads forward from a cursor instead of re-fetching page one.

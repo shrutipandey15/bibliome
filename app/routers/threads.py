@@ -47,6 +47,7 @@ from app.services.resonance_service import (
     list_threads,
     post_message,
 )
+from app.services.resonance_service import mark_thread_read
 from app.services.resonance_service import set_reaction as set_thread_reaction
 from app.services.social_service import block_user
 from app.utils.attachments import save_chat_image
@@ -116,6 +117,8 @@ async def get_messages(
     thread, match = await _load(db, thread_id, current_user)
 
     messages = await list_messages(db, thread, limit=limit, before=before, after=after)
+    # Reading the thread is reading its notices (the open-letters list's dot).
+    await mark_thread_read(db, thread.id, current_user.id)
 
     handles = {
         current_user.id: current_user.handle,
