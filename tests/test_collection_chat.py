@@ -995,3 +995,39 @@ async def test_a_non_image_upload_is_refused(client):
         headers=owner,
     )
     assert r.status_code == 400
+
+
+async def test_collection_cards_carry_readers_last_activity_and_covers(client, db):
+    """Handoff D: a card shows up to four covers, how many readers, and when
+    anything last happened. The owner sees readers and activity on their own
+    profile; a stranger viewing it does not."""
+    import uuid as _uuid
+    from sqlalchemy import update
+    from app.models.book import Book
+
+    owner = await _auth(client, "o@example.com", "owner")
+    friend = await _auth(client, "f@example.com", "friend")
+    cid, book = await _room(client, owner, friend, title="Glance")
+    await db.execute(update(Book).where(Book.id == _uuid.UUID(book)).values(cover_url="https://covers.example/p.jpg"))
+    await db.commit()
+
+    joined = (await client.get("/api/collections/joined", headers=friend)).json()[0]
+    assert joined["covers"] == ["https://covers.example/p.jpg"]
+    before = joined["last_activity"]
+    assert before is not None  # the book being added counts
+
+    await _say(client, friend, cid, "started it")
+    after = (await client.get("/api/collections/joined", headers=friend)).json()[0]["last_activity"]
+    assert after > before
+
+    mine = (await client.get("/api/me/profile", headers=owner)).json()["collections"][0]
+    assert mine["member_count"] == 2
+    from datetime import datetime as _dt
+    same = lambda t: _dt.fromisoformat(t.replace("Z", "+00:00"))  # noqa: E731
+    assert same(mine["last_activity"]) == same(after)
+
+    await client.patch("/api/me/profile", json={"profile_visibility": "public"}, headers=owner)
+    await client.patch(f"/api/collections/{cid}", json={"visibility": "public"}, headers=owner)
+    handle = (await client.get("/api/me/profile", headers=owner)).json()["handle"]
+    theirs = (await client.get(f"/api/profile/{handle}", headers=friend)).json()["collections"]
+    assert theirs and "member_count" not in theirs[0] and "last_activity" not in theirs[0]

@@ -17,7 +17,7 @@ from app.models.book import Book
 from app.models.book_entry import BookEntry
 from app.models.user import User
 from app.models.collection import (
-    Collection, CollectionInvite, CollectionItem, CollectionMember,
+    Collection, CollectionInvite, CollectionItem, CollectionMember, CollectionMessage,
 )
 from app.services.auth_service import hash_token
 
@@ -356,6 +356,55 @@ async def remove_book(
     await db.flush()
 
 
+COVER_PEEK = 4
+
+
+async def collection_glance(db: AsyncSession, ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
+    """What a collection card shows at a glance (handoff D): how many readers,
+    when anything last happened (a book added or a message), and the first few
+    covers. Three grouped queries for any number of cards, never one per card.
+    """
+    if not ids:
+        return {}
+    members = dict((await db.execute(
+        select(CollectionMember.collection_id, func.count(CollectionMember.id))
+        .where(CollectionMember.collection_id.in_(ids))
+        .group_by(CollectionMember.collection_id)
+    )).all())
+    last_item = dict((await db.execute(
+        select(CollectionItem.collection_id, func.max(CollectionItem.created_at))
+        .where(CollectionItem.collection_id.in_(ids))
+        .group_by(CollectionItem.collection_id)
+    )).all())
+    last_msg = dict((await db.execute(
+        select(CollectionMessage.collection_id, func.max(CollectionMessage.created_at))
+        .where(CollectionMessage.collection_id.in_(ids))
+        .group_by(CollectionMessage.collection_id)
+    )).all())
+    # Catalog covers only: a legacy entry-only item points into one reader's
+    # private library, which a member must not see into.
+    rows = (await db.execute(
+        select(CollectionItem.collection_id, Book.cover_url)
+        .join(Book, Book.id == CollectionItem.book_id)
+        .where(CollectionItem.collection_id.in_(ids), Book.cover_url.is_not(None))
+        .order_by(CollectionItem.collection_id, CollectionItem.position, CollectionItem.created_at)
+    )).all()
+    covers: dict[uuid.UUID, list[str]] = {}
+    for cid, url in rows:
+        got = covers.setdefault(cid, [])
+        if len(got) < COVER_PEEK:
+            got.append(url)
+    out = {}
+    for cid in ids:
+        stamps = [t for t in (last_item.get(cid), last_msg.get(cid)) if t is not None]
+        out[cid] = {
+            "member_count": members.get(cid, 0),
+            "last_activity": max(stamps) if stamps else None,
+            "covers": covers.get(cid, []),
+        }
+    return out
+
+
 async def list_joined_collections(db: AsyncSession, user_id: uuid.UUID) -> list[dict]:
     """Collections this reader is a MEMBER of but does not own.
 
@@ -385,11 +434,7 @@ async def list_joined_collections(db: AsyncSession, user_id: uuid.UUID) -> list[
         .where(CollectionItem.collection_id.in_(ids))
         .group_by(CollectionItem.collection_id)
     )).all())
-    members = dict((await db.execute(
-        select(CollectionMember.collection_id, func.count(CollectionMember.id))
-        .where(CollectionMember.collection_id.in_(ids))
-        .group_by(CollectionMember.collection_id)
-    )).all())
+    glance = await collection_glance(db, ids)
 
     return [
         {
@@ -399,7 +444,7 @@ async def list_joined_collections(db: AsyncSession, user_id: uuid.UUID) -> list[
             "owner_handle": handle,
             "joined_at": joined_at,
             "book_count": counts.get(c.id, 0),
-            "member_count": members.get(c.id, 0),
+            **glance[c.id],
         }
         for c, joined_at, handle in rows
     ]

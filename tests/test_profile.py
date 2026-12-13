@@ -44,6 +44,18 @@ async def test_patch_profile_bio_and_visibility(client):
     assert r.json()["profile_visibility"] == "public"
 
 
+async def test_recent_cards_carry_the_score_only_for_the_owner(client):
+    owner = await _user(client, "scorer")
+    await _log(client, owner, "Scored Read")
+    await client.patch("/api/me/profile", json={"profile_visibility": "public"}, headers=owner)
+    mine = (await client.get("/api/me/profile", headers=owner)).json()["recent"][0]
+    assert mine["intensity"] == 7 and mine["felt_fine"] is False
+
+    viewer = await _user(client, "scorepeek")
+    theirs = (await client.get("/api/profile/scorer", headers=viewer)).json()["recent"][0]
+    assert "intensity" not in theirs and "felt_fine" not in theirs
+
+
 # ── Other-profile visibility enforcement ──
 
 async def test_private_profile_shows_minimal_card_to_stranger(client):

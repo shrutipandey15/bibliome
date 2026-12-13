@@ -101,6 +101,8 @@ class JoinedCollection(BaseModel):
     joined_at: datetime
     book_count: int
     member_count: int
+    last_activity: datetime | None = None
+    covers: list[str] = []
 
 
 # ── Collection chat (#6) ──

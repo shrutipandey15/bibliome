@@ -16,6 +16,7 @@ from app.models.book import Book
 from app.models.book_entry import BookEntry
 from app.models.collection import Collection
 from app.models.user import User
+from app.services.collection_service import collection_glance
 from app.services.dna_service import cache_is_current, card_payload, compute_and_cache
 from app.services.shelf_figures import OPENED_STATUSES, reading_figures
 from app.services.social_service import hidden_author_ids, is_blocked_between
@@ -113,7 +114,7 @@ def _latest_checkin(e: BookEntry) -> dict | None:
     }
 
 
-def _entry_card(e: BookEntry, *, with_checkin: bool = False) -> dict:
+def _entry_card(e: BookEntry, *, with_checkin: bool = False, with_score: bool = False) -> dict:
     """A book card for a profile — never exposes private notes/echo, only the
     shelf-safe fields (blueprint: a private review stays hidden even in a public
     collection)."""
@@ -134,6 +135,10 @@ def _entry_card(e: BookEntry, *, with_checkin: bool = False) -> dict:
     }
     if with_checkin:
         card["last_checkin"] = _latest_checkin(e)
+    if with_score:
+        # Owner only: the score caption the Shelf card shows (handoff D6).
+        card["intensity"] = e.intensity
+        card["felt_fine"] = e.felt_fine
     return card
 
 
@@ -176,6 +181,8 @@ async def _visible_collections(
             b.id: b for b in (await db.execute(select(Book).where(Book.id.in_(wanted)))).scalars().all()
         }
 
+    glance = await collection_glance(db, [c.id for c in collections]) if viewer_class == VIEWER_OWNER else {}
+
     out = []
     for c in collections:
         # A collection is shown only if the viewer may see it at its own visibility.
@@ -196,14 +203,21 @@ async def _visible_collections(
                 cards.append(_entry_card(entries_by_id[i.entry_id]))
             elif i.book_id and i.book_id in books_by_id:
                 cards.append(_book_card(books_by_id[i.book_id]))
-        out.append({
+        card = {
             "id": str(c.id),
             "title": c.title,
             "description": c.description,
             "visibility": c.visibility,
             "position": c.position,
             "books": cards,
-        })
+        }
+        if viewer_class == VIEWER_OWNER:
+            # Readers and last activity are the owner's to see (handoff D);
+            # covers already ride on `books`.
+            g = glance.get(c.id, {})
+            card["member_count"] = g.get("member_count", 0)
+            card["last_activity"] = g.get("last_activity")
+        out.append(card)
     return out
 
 
@@ -393,7 +407,7 @@ async def compose_profile(db: AsyncSession, viewer_id: uuid.UUID | None, owner: 
         # DB check constraint pins the status vocabulary to exactly six values;
         # the seventh status anyone adds would have split them silently.
         "archetype_share": await archetype_share(db, owner.personality_type),
-        "recent": [_entry_card(e) for e in entries[:12]],
+        "recent": [_entry_card(e, with_score=is_self) for e in entries[:12]],
         # Kept lines are written alongside the private notes — owner only. [F2.8]
         "margins": _margins(entries) if is_self else [],
     }
