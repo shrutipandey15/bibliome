@@ -57,10 +57,10 @@ GATE_LABELS: dict[str, str] = {
     "range": "Range",
     "blind_spot": "Blind spot",
     "contradiction": "Contradiction",
-    "abandonment": "Abandonment",
+    "abandonment": "Set down",
     "pairing": "Pairing",
     "drift": "Drift",
-    "dnf_reason": "DNF reason",
+    "dnf_reason": "Why you set books down",
     "arc": "Arc",
     "seasonality": "Seasonality",
 }
