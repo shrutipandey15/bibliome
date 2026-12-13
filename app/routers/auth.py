@@ -13,7 +13,7 @@ from app.middleware.auth import get_current_user
 from app.middleware.rate_limit import auth_limiter, get_client_ip, login_lockout, RateLimiter
 from app.models.user import User
 from app.schemas.auth import (
-    AccessTokenResponse,
+    RefreshResponse,
     AuthResponse,
     AuthUser,
     LoginRequest,
@@ -239,9 +239,11 @@ async def login(
     return AuthResponse(access_token=access_token, expires_in=_access_expiry_seconds(), user=_auth_user(user))
 
 
-@router.post("/refresh", response_model=AccessTokenResponse)
+@router.post("/refresh", response_model=RefreshResponse)
 async def refresh(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
-    """Rotate the refresh cookie and return a new access token.
+    """Rotate the refresh cookie and return a new access token, with the user
+    /auth/me would return. Every cold load starts here, and each round trip
+    through the tunnel costs ~1.5s from India, so skipping /me matters.
 
     The credential is the httpOnly cookie — there is no request body. On any
     failure the cookie is cleared so the client falls back to login cleanly.
@@ -264,7 +266,11 @@ async def refresh(request: Request, response: Response, db: AsyncSession = Depen
         return failed
 
     access_token = await _start_session(db, user, response)
-    return AccessTokenResponse(access_token=access_token, expires_in=_access_expiry_seconds())
+    return RefreshResponse(
+        access_token=access_token,
+        expires_in=_access_expiry_seconds(),
+        user=UserResponse.model_validate(user),
+    )
 
 
 @router.post("/logout")

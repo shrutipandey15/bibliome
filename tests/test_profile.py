@@ -163,10 +163,10 @@ async def test_figures_count_registers_intensity_and_books_set_down(client):
     assert p["member_since"]
 
 
-async def test_shelf_since_reaches_back_to_the_oldest_book_not_the_signup(client):
-    """A reader who imports a decade of history on their first afternoon has a
-    shelf that starts in 2014, however new the account is. Stamping it with the
-    join date contradicted the books printed underneath it."""
+async def test_shelf_since_is_when_logging_began_not_a_typed_book_date(client):
+    """A backdated finish date is about the book, not the log: it put "since
+    2025" on a 2026 account (fix brief 13 Dec #5). shelf_since is the earlier of
+    the join date and the first entry's created_at."""
     h = await _user(client, "importer")
     await client.post("/api/entries", json={
         "title": "Read Long Ago", "intensity": 6,
@@ -175,8 +175,8 @@ async def test_shelf_since_reaches_back_to_the_oldest_book_not_the_signup(client
     }, headers=h)
 
     p = (await client.get("/api/me/profile", headers=h)).json()
-    assert p["shelf_since"].startswith("2014-05-02")
-    assert p["member_since"] > p["shelf_since"]  # the account is younger than the shelf
+    assert not p["shelf_since"].startswith("2014")
+    assert p["shelf_since"][:10] == p["member_since"][:10]
 
 
 async def test_shelf_since_falls_back_to_the_join_date_when_nothing_is_shelved(client):

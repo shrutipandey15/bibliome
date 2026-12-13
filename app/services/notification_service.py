@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.push_service import push_to_user
@@ -249,19 +249,18 @@ async def sweep_deferred_pushes(db: AsyncSession) -> int:
     return len(rows)
 
 
-# Kinds that are ambient, not messages: today's book fact. They never count as
-# unread, and they leave the list once their day is over. Before this, a reader
-# who never pressed "mark all read" had sixty unread facts — a fact row opens
-# nothing, so there was no other way to read one (fix brief #19).
+# Kinds that are ambient, not messages: today's book fact. The bell holds only
+# personal activity, so they never appear in it or count as unread (fix brief
+# #19, 13 Dec #11). The row is still written: it is what carries the daily push
+# and its quiet-hours deferral. The fact itself lives on the shelf card.
 AMBIENT_KINDS = ("daily_fact",)
-AMBIENT_LIFETIME = timedelta(hours=24)
 
 
 def _visible(user_id: uuid.UUID, now: datetime):
     return (
         Notification.user_id == user_id,
         Notification.deliver_after <= now,
-        or_(Notification.kind.notin_(AMBIENT_KINDS), Notification.created_at > now - AMBIENT_LIFETIME),
+        Notification.kind.notin_(AMBIENT_KINDS),
     )
 
 

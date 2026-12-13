@@ -319,25 +319,17 @@ def _identity_strip(user: User) -> dict:
 
 
 def _shelf_since(user: User, entries: list[BookEntry]) -> str | None:
-    """When this shelf actually starts.
+    """When this reader started logging: the earlier of the join date and the
+    first entry's created_at (fix brief 13 Dec #5).
 
-    NOT the join date. A reader who imported a decade of Goodreads history on
-    their first afternoon has a shelf reaching back to 2014, and stamping it
-    "keeping this shelf since 2026" contradicts the very books printed under it.
-    So: the earliest date the shelf can evidence — a finish date, a start date,
-    or failing both the day the entry was logged — and the account's own birthday
-    only when there is nothing on the shelf at all.
+    Not finish/start dates. Those are dates the reader typed about the book, so
+    one backdated read put "since 2025" on an account opened in 2026. The label
+    now says "Logging since", which only the log itself can evidence.
     """
-    candidates = []
-    for e in entries:
-        for value in (e.finished_at, e.started_at):
-            if value:
-                candidates.append(value)
-        if e.created_at:
-            candidates.append(e.created_at.date())
+    candidates = [e.created_at for e in entries if e.created_at]
     if user.created_at:
-        candidates.append(user.created_at.date())
-    return min(candidates).isoformat() if candidates else None
+        candidates.append(user.created_at)
+    return min(candidates).date().isoformat() if candidates else None
 
 
 async def compose_profile(db: AsyncSession, viewer_id: uuid.UUID | None, owner: User) -> dict | None:

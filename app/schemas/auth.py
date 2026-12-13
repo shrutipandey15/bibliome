@@ -55,3 +55,9 @@ class UserResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class RefreshResponse(AccessTokenResponse):
+    """Shape returned by /refresh: the new access token plus the same user
+    /auth/me returns, so a cold page load needs one round trip, not two."""
+    user: UserResponse

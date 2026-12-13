@@ -131,9 +131,10 @@ async def test_invalid_timezone_rejected(client):
 
 # ── Fix brief #19: daily facts don't fill the inbox ──
 
-async def test_daily_facts_never_count_as_unread_and_expire_after_their_day(client):
+async def test_daily_facts_stay_out_of_the_bell(client):
     """Sixty unread 'Today in books' rows: a fact isn't a message, and it can't
-    be opened, so it could only ever be cleared by 'mark all read'."""
+    be opened (fix brief #19). Since 13 Dec #11 the bell holds only personal
+    activity, so today's fact is not listed either."""
     import uuid
     from datetime import timedelta
     from sqlalchemy import update
@@ -154,6 +155,4 @@ async def test_daily_facts_never_count_as_unread_and_expire_after_their_day(clie
 
     data = await _notifs(client, h)
     assert data["unread_count"] == 1                              # the digest only
-    facts = [n for n in data["notifications"] if n["kind"] == "daily_fact"]
-    assert [f["payload"]["text"] for f in facts] == ["today's"]   # yesterday's are gone
-    assert facts[0]["read"] is True                               # no unread dot either
+    assert [n["kind"] for n in data["notifications"]] == ["weekly_digest"]

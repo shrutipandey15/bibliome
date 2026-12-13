@@ -74,6 +74,18 @@ async def test_refresh_uses_cookie_and_rotates(client):
     assert r.status_code == 401
 
 
+async def test_refresh_returns_the_same_user_as_me(client):
+    """A cold load reads the user off /refresh instead of a second /me trip
+    (~1.5s each through the tunnel), so the two must agree exactly."""
+    await _register(client)
+    await _login(client)
+    r = await client.post("/api/auth/refresh")
+    assert r.status_code == 200, r.text
+    token = r.json()["access_token"]
+    me = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert r.json()["user"] == me.json()
+
+
 async def test_refresh_without_cookie_is_401(client):
     client.cookies.clear()
     r = await client.post("/api/auth/refresh")
