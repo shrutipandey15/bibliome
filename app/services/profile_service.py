@@ -34,8 +34,8 @@ from app.utils.emotions import VALID_SLUGS, canonicalize
 _MILESTONE_LABELS = {
     "first_book": "Logged your first book",
     "first_finish": "Completed a full emotional arc",
-    "deep_range": "Felt across 10+ emotional registers",
-    "full_spectrum": f"Read across all {len(VALID_SLUGS)} emotional registers",
+    "deep_range": "Felt across 10+ feelings",
+    "full_spectrum": f"Read across all {len(VALID_SLUGS)} feelings",
     "year_of_reflection": "A year of consistent reflection",
 }
 _MILESTONE_ORDER = list(_MILESTONE_LABELS)
