@@ -6,6 +6,7 @@
 """
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -19,7 +20,7 @@ from app.models.book_entry import BookEntry
 from app.models.notification import DigestClick, NotificationDigest
 from app.models.digest_extra import QuestionAnswer
 from app.models.user import User
-from app.services import question_service
+from app.services import event_service, question_service
 from app.services.digest_service import question_for
 
 router = APIRouter(prefix="/digest", tags=["digest"])
@@ -62,6 +63,9 @@ async def get_digest(
 class ClickIn(BaseModel):
     # "open" (the page itself), a section kind, or "action".
     section: str = Field(min_length=1, max_length=30)
+    # Where the page was opened from: the push links carry ?from=push. (There is
+    # no digest email; it is in-app on purpose, see digest_service.)
+    source: Literal["app", "push"] = "app"
 
 
 @router.post("/{period}/click", status_code=status.HTTP_204_NO_CONTENT)
@@ -77,9 +81,14 @@ async def record_click(
     ))).scalar_one_or_none()
     if digest_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No digest for that week")
-    await db.execute(insert(DigestClick).values(
+    new = (await db.execute(insert(DigestClick).values(
         id=uuid.uuid4(), digest_id=digest_id, section=data.section,
-    ).on_conflict_do_nothing(constraint="uq_digest_click"))
+    ).on_conflict_do_nothing(constraint="uq_digest_click").returning(DigestClick.id))).scalar_one_or_none()
+    if new is not None:  # once per (digest, section), like the click itself
+        if data.section == "open":
+            await event_service.record(db, current_user.id, "digest_opened", source=data.source)
+        else:
+            await event_service.record(db, current_user.id, "digest_section_tapped", section=data.section)
 
 
 class AnswerIn(BaseModel):

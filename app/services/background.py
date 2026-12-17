@@ -18,6 +18,7 @@ from sqlalchemy import select
 from app.database import async_session
 from app.models.user import User
 from app.services.auth_service import delete_expired_refresh_tokens
+from app.services import event_service
 from app.services.dna_service import compute_and_cache, maybe_snapshot_and_notify
 from app.services.resonance_service import refresh_matches_for_user
 
@@ -204,8 +205,12 @@ async def clean_expired_tokens_forever(interval: int = 6 * 3600, *, sleep=asynci
             async with async_session() as db:
                 async with db.begin():
                     deleted = await delete_expired_refresh_tokens(db, now())
+                    # Usage events past 13 months go on the same schedule (handoff E).
+                    old_events = await event_service.delete_old(db, now())
             if deleted:
                 logger.info("Deleted %d expired refresh token(s)", deleted)
+            if old_events:
+                logger.info("Deleted %d usage event(s) past retention", old_events)
         except asyncio.CancelledError:
             raise
         except Exception as e:

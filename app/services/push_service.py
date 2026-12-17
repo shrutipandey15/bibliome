@@ -167,7 +167,8 @@ def _url_for(kind: str, payload: dict) -> str:
         return "/?view=dna"
 
     if kind == "weekly_digest" and payload.get("period"):
-        return f"/digest/{quote(str(payload['period']))}"
+        # ?from=push: the digest page says so when it records the open (handoff E).
+        return f"/digest/{quote(str(payload['period']))}?from=push"
 
     if kind == "push_test":
         return "/settings?section=notifications"

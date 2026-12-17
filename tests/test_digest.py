@@ -248,7 +248,7 @@ async def test_push_lands_on_that_weeks_digest_and_says_nothing_private():
     from app.services.push_service import _payload
 
     p = _payload("weekly_digest", {"period": "2026-41", "subject": "Something you wrote about Piranesi"})
-    assert p["url"] == "/digest/2026-41"
+    assert p["url"] == "/digest/2026-41?from=push"
     assert "Piranesi" not in p["body"] and "Piranesi" not in p["title"]
 
 
@@ -332,6 +332,15 @@ async def test_digest_page_reveals_and_clicks_are_counted_once(client, pushes, d
     await client.post(f"/api/digest/{period}/click", headers=h, json={"section": page["sections"][0]["kind"]})
     clicks = (await db.execute(select(DigestClick.section))).scalars().all()
     assert sorted(clicks) == sorted(["open", page["sections"][0]["kind"]])
+    # ...and each first click is a usage event too, once, like the click.
+    from app.models.event import Event
+    await client.post(f"/api/digest/{period}/click", headers=h, json={"section": "open", "source": "push"})
+    ev = (await db.execute(select(Event.name, Event.props).order_by(Event.created_at))).all()
+    ev = [(n, p) for n, p in ev if n.startswith("digest_")]
+    assert ev == [("digest_opened", {"source": "app"}),
+                  ("digest_section_tapped", {"section": page["sections"][0]["kind"]})]
+    assert (await client.post(f"/api/digest/{period}/click", headers=h,
+                              json={"section": "open", "source": "pixel"})).status_code == 422
 
     other = await _user(client, "pg2")
     assert (await client.get(f"/api/digest/{period}", headers=other)).status_code == 404

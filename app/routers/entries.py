@@ -59,6 +59,7 @@ from app.services.checkin_service import (
 from app.services.aggregate_service import refresh_book_aggregate
 from app.services.background import recalculate_dna, recompute_resonance
 from app.services.book_search import bump_popularity
+from app.services import event_service
 from app.utils.emotions import VALID_SLUGS
 
 logger = logging.getLogger("bibliome.entries")
@@ -154,6 +155,12 @@ async def get_entries(
     )
 
 
+async def _feelings_event(db: AsyncSession, user_id: uuid.UUID, before: int, entry: BookEntry) -> None:
+    added = len(entry.emotions) - before
+    if added > 0:
+        await event_service.record(db, user_id, "feeling_added", count=added)
+
+
 @router.post("", response_model=EntryResponse, status_code=status.HTTP_201_CREATED)
 async def create_new_entry(
     request: Request,
@@ -167,6 +174,9 @@ async def create_new_entry(
     entry = await create_entry(db, current_user.id, data)
     current_user.dna_dirty = True
     await db.flush()
+    await event_service.record(db, current_user.id, "book_saved", has_feelings=bool(entry.emotions),
+                               book_count=await event_service.book_count(db, current_user.id))
+    await _feelings_event(db, current_user.id, 0, entry)
 
     # Background (post-commit, once get_db has committed this request's transaction):
     # feed the catalog and refresh DNA caches from the now-durable entry.
@@ -204,6 +214,8 @@ async def add_to_tbr(
         db, current_user.id, data.title, data.author, data.cover_url, data.isbn
     )
     if created:
+        await event_service.record(db, current_user.id, "book_saved", has_feelings=False,
+                                   book_count=await event_service.book_count(db, current_user.id))
         background_tasks.add_task(
             _feed_catalog, entry.title, entry.author, entry.cover_url, entry.isbn
         )
@@ -296,6 +308,7 @@ async def update_existing_entry(
     # joined need recomputing (B8.3).
     previous = await get_entry_by_id(db, entry_id, current_user.id)
     previous_book_id = previous.book_id if previous else None
+    feelings_before = len(previous.emotions) if previous else 0
 
     try:
         entry = await update_entry(db, entry_id, current_user.id, data)
@@ -303,6 +316,7 @@ async def update_existing_entry(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Read not found")
     if not entry:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
+    await _feelings_event(db, current_user.id, feelings_before, entry)
     current_user.dna_dirty = True
     await db.flush()
     background_tasks.add_task(recalculate_dna, current_user.id)
@@ -376,6 +390,8 @@ async def finish_existing_entry(
             detail=f"Invalid emotion slug(s): {invalid}",
         )
 
+    previous = await get_entry_by_id(db, entry_id, current_user.id)
+    feelings_before = len(previous.emotions) if previous else 0
     entry = await finish_entry(
         db,
         entry_id,
@@ -388,6 +404,7 @@ async def finish_existing_entry(
     )
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
+    await _feelings_event(db, current_user.id, feelings_before, entry)
 
     current_user.dna_dirty = True
     await db.flush()

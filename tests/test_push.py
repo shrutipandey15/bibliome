@@ -372,7 +372,7 @@ def test_every_notification_kind_lands_where_the_in_app_click_lands():
 
     # Genuinely nowhere to go: the room is gone.
     assert url("collection_deleted", {"title": "Group"}) == "/"
-    assert url("weekly_digest", {"period": "2026-41"}) == "/digest/2026-41"
+    assert url("weekly_digest", {"period": "2026-41"}) == "/digest/2026-41?from=push"
 
     # A kind with its id missing must not build "/collections/None/discussion".
     assert url("chat_mention") == "/"

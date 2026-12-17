@@ -17,6 +17,7 @@ from app.models.collection import (
     Collection, CollectionInvite, CollectionItem, CollectionMember, CollectionMessage,
 )
 from app.models.prompt import Prompt
+from app.models.event import Event
 from app.models.push import PushSubscription
 from app.models.journal import JournalEntry, JournalEmotion, JournalKeyBundle
 from app.models.resonance import ResonanceMatch, ResonanceMessage, ResonanceThread
@@ -57,6 +58,7 @@ __all__ = [
     "CollectionInvite",
     "CollectionMessage",
     "Prompt",
+    "Event",
     "PushSubscription",
     "JournalEntry",
     "JournalEmotion",

@@ -356,6 +356,23 @@ async def digest_clicks(weeks: int = 8, db: AsyncSession = Depends(get_db), admi
             "sections": sorted(kinds.values(), key=lambda k: -(k["clicked"] / k["shown"]))}
 
 
+@router.get("/events")
+async def events_overview(month: str | None = None, days: int = 30,
+                          db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
+    """The sign-up funnel (optionally for one sign-up month, YYYY-MM) and how
+    often each event happened over the last `days` days. Aggregates only."""
+    from app.services import event_service
+
+    if month:
+        try:
+            datetime.strptime(month, "%Y-%m")
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="month is YYYY-MM")
+    days = min(max(days, 1), 396)
+    return {"funnel": await event_service.funnel(db, month), "days": days,
+            "events": await event_service.counts(db, days)}
+
+
 @router.get("/answers/pending")
 async def pending_answers(db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
     """Shared weekly-question notes waiting for review. No reader identity: the

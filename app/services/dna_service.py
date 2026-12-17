@@ -26,6 +26,7 @@ from app.models.notification import TIER_DIRECT
 from app.models.user import User
 from app.services import dna_signals as sig
 from app.services.dna_card import card_payload_from
+from app.services import event_service
 from app.services.dna_engine import ARCHETYPE_TABLE_REV, calculate_personality, dna_type_slug_for
 from app.services.dna_insights import build_dna
 from app.services.entry_service import counted_read
@@ -243,6 +244,7 @@ async def compute_and_cache(db: AsyncSession, user: User) -> dict:
     # so the shift card only ever announces a change that happened after it.
     if v2.get("archetype") and user.dna_seen_archetype is None:
         user.dna_seen_archetype = v2["archetype"]["id"]
+        await event_service.record(db, user.id, "dna_first_shown", book_count=len(raw))
     user.dna_dirty = False
     await db.flush()
     return v2

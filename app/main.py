@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.middleware.error_handlers import register_error_handlers, setup_logging
-from app.routers import auth, entries, dna, public, user, books, admin, mirror, meta, echo, social, notifications, profile, prompts, journal, resonance, threads, push, realtime, og, card, digest, facts
+from app.routers import auth, entries, dna, public, user, books, admin, mirror, meta, echo, social, notifications, profile, prompts, journal, resonance, threads, push, realtime, og, card, digest, facts, events
 
 settings = get_settings()
 setup_logging(settings.ENVIRONMENT)
@@ -101,6 +101,7 @@ app.include_router(push.router, prefix=settings.API_V1_PREFIX)
 app.include_router(realtime.router, prefix=settings.API_V1_PREFIX)
 app.include_router(digest.router, prefix=settings.API_V1_PREFIX)
 app.include_router(facts.router, prefix=settings.API_V1_PREFIX)
+app.include_router(events.router, prefix=settings.API_V1_PREFIX)
 
 # NO prefix: this serves the real /s/:token page, not an API endpoint. nginx
 # routes /s/ here (location ^~ /s/) so a shared DNA card previews as a card

@@ -35,6 +35,7 @@ from app.services.auth_service import (
     hash_password,
 )
 from app.services.card_counts import bump
+from app.services import event_service
 from app.services.email_service import send_reset_email, _generate_token
 from app.services.journal_service import mark_password_wrap_stale
 from app.utils.cookies import set_refresh_cookie, clear_refresh_cookie
@@ -106,6 +107,7 @@ async def register(
     logger.info("New registration: %s (%s)", username, redact_email(email))
     if data.via == "card":
         await bump(db, "signup", "card")
+    await event_service.record(db, user.id, "signup_completed")
     access_token = await _start_session(db, user, response)
     return AuthResponse(access_token=access_token, expires_in=_access_expiry_seconds(), user=_auth_user(user))
 

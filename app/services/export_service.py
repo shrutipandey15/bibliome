@@ -34,6 +34,7 @@ from app.models.echo import Echo, EchoReply
 from app.models.journal import JournalEntry, JournalKeyBundle
 from app.models.resonance import ResonanceMatch, ResonanceThread
 from app.models.social import Block, Mute
+from app.models.event import Event
 from app.models.user import User
 
 EXPORT_FORMAT_VERSION = 1
@@ -55,6 +56,10 @@ async def build_export(db: AsyncSession, user: User) -> dict[str, Any]:
         "echoes": await _echoes(db, user.id),
         "journal": await _journal(db, user.id),
         "social": await _social(db, user.id),
+        # Usage events kept about you: a name, a time, a count at most (handoff E).
+        "events": [{"name": n, "props": p, "at": _iso(t)} for n, p, t in (await db.execute(
+            select(Event.name, Event.props, Event.created_at)
+            .where(Event.user_id == user.id).order_by(Event.created_at))).all()],
     }
 
 
