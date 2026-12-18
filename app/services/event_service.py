@@ -25,6 +25,7 @@ EVENTS: dict[str, dict] = {
     "journal_unlocked": {},
     "digest_opened": {"source": ("app", "push")},
     "digest_section_tapped": {"section": str},
+    "library_imported": {"book_count": int},
 }
 # What the app may send itself; the rest are recorded where the server does the thing.
 CLIENT_EVENTS = {"dna_opened", "book_page_opened", "journal_unlocked"}
@@ -107,7 +108,28 @@ async def funnel(db: AsyncSession, month: str | None = None) -> dict:
     )).one()
     labels = ["Signed up", "1 book", "3 books", "5 books with a feeling (DNA)", "Came back in week 2"]
     keys = ["signed_up", "one_book", "three_books", "dna", "week2"]
-    return {"month": month, "steps": [{"key": k, "label": l, "count": n} for k, l, n in zip(keys, labels, row)]}
+
+    # The first week (G): how fast new readers get somewhere. Day one counts
+    # books opened in their first 24 hours, an import included, so imports are
+    # counted beside it. DNA in a week can only see dna_first_shown since E.
+    def within(col_user, col_time, days):
+        return and_(col_user == users.c.id, col_time < users.c.created_at + timedelta(days=days))
+
+    day_one = select(BookEntry.id).where(
+        within(BookEntry.user_id, BookEntry.created_at, 1), BookEntry.status != "want_to_read").exists()
+    dna_week = select(Event.id).where(
+        within(Event.user_id, Event.created_at, 7), Event.name == "dna_first_shown").exists()
+    imported = select(Event.id).where(
+        Event.user_id == users.c.id, Event.name == "library_imported").exists()
+    week = (await db.execute(
+        select(func.count().filter(day_one), func.count().filter(imported), func.count().filter(dna_week))
+        .select_from(users))).one()
+    week_labels = ["Logged a book on day one", "Imported a library", "Saw their DNA within 7 days"]
+    week_keys = ["day_one_book", "imported", "dna_in_week"]
+    return {"month": month,
+            "steps": [{"key": k, "label": l, "count": n} for k, l, n in zip(keys, labels, row)],
+            "first_week": [{"key": k, "label": l, "count": n}
+                           for k, l, n in zip(week_keys, week_labels, week)]}
 
 
 async def counts(db: AsyncSession, days: int = 30) -> list[dict]:

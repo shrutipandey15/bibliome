@@ -174,6 +174,7 @@ class EntryResponse(BaseModel):
     arc_middle_emotion_id: str | None = None
     arc_end_emotion_id: str | None = None
     finish_thought: str | None = None
+    imported_rating: int | None = None
 
     model_config = {"from_attributes": True}
 
@@ -199,6 +200,13 @@ class ImportResponse(BaseModel):
     imported: int        # new entries created
     skipped: int         # duplicates skipped
     errors: list[str]    # per-row parse errors (capped)
+    # Goodreads custom shelves, offered as Collections; nothing is created here.
+    shelves: list["ImportShelf"] = []
+
+
+class ImportShelf(BaseModel):
+    name: str
+    entry_ids: list[uuid.UUID]
 
 
 class EntryListResponse(BaseModel):
@@ -209,3 +217,6 @@ class EntryListResponse(BaseModel):
     # Legacy — kept for backward compat
     page: int | None = None
     per_page: int | None = None
+
+
+ImportResponse.model_rebuild()

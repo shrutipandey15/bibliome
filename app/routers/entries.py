@@ -30,6 +30,7 @@ from app.schemas.entry import (
     EntryUpdate,
     EmotionOut,
     ImportResponse,
+    ImportShelf,
     ShelfPositionUpdate,
     TbrAdd,
     TbrAddResponse,
@@ -109,6 +110,7 @@ def _entry_to_response(entry) -> EntryResponse:
         arc_middle_emotion_id=entry.arc_middle_emotion_id,
         arc_end_emotion_id=entry.arc_end_emotion_id,
         finish_thought=entry.finish_thought,
+        imported_rating=entry.imported_rating,
     )
 
 
@@ -245,7 +247,7 @@ async def import_library(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File must be UTF-8 CSV")
 
     books, errors = parse_import_csv(content)
-    imported, skipped, engaged_book_ids = await import_entries(db, current_user.id, books)
+    imported, skipped, engaged_book_ids, shelves = await import_entries(db, current_user.id, books)
 
     if imported:
         current_user.dna_dirty = True
@@ -255,12 +257,16 @@ async def import_library(
         for book_id in engaged_book_ids:
             background_tasks.add_task(refresh_book_aggregate, book_id)
         background_tasks.add_task(recompute_resonance, current_user.id)
+        await event_service.record(db, current_user.id, "library_imported", book_count=imported)
 
     return ImportResponse(
         parsed=len(books),
         imported=imported,
         skipped=skipped,
         errors=errors[:50],
+        # A shelf lists each book once: an entry, or the id of one already shelved.
+        shelves=[ImportShelf(name=n, entry_ids=list(dict.fromkeys(getattr(e, "id", e) for e in es)))
+                 for n, es in shelves.items()],
     )
 
 

@@ -2,6 +2,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    SmallInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -40,6 +41,9 @@ class BookEntry(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[date | None] = mapped_column(Date)
     finished_at: Mapped[date | None] = mapped_column(Date)
+    # Stars from a Goodreads/StoryGraph import (migration 052). Orders "Sort your
+    # shelf" only; never a feeling, never read by DNA.
+    imported_rating: Mapped[int | None] = mapped_column(SmallInteger)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -81,6 +85,8 @@ class BookEntry(Base):
 
     __table_args__ = (
         CheckConstraint("intensity >= 1 AND intensity <= 10", name="check_intensity_range"),
+        CheckConstraint("imported_rating IS NULL OR (imported_rating >= 1 AND imported_rating <= 5)",
+                        name="check_imported_rating_range"),
         CheckConstraint(
             "status IN ('want_to_read','reading','finished','abandoned','paused','reread')",
             name="check_entry_status",

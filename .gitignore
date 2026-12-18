@@ -43,3 +43,4 @@ docker-compose.override.yml
 # Chat image attachments (app/utils/attachments.py) — local-disk storage,
 # never meant to live in the repo.
 uploads/
+*_library_export.csv

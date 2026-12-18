@@ -149,3 +149,24 @@ async def test_events_go_with_the_account_and_after_13_months(client, db):
     await db.delete(await db.get(User, uid))
     await db.commit()
     assert (await db.execute(select(Event).where(Event.user_id == uid))).first() is None
+
+
+async def test_first_week_figures(client, db):
+    """G: a book on day one, an import, and DNA seen within 7 days of sign-up."""
+    h = await _user(client, "fwa")
+    await client.post("/api/entries", json={"title": "Day one book"}, headers=h)   # made now = day one
+    uid = await _uid(db, "fwa")
+    signed = datetime.now(timezone.utc) - timedelta(hours=2)
+    await db.execute(update(User).where(User.id == uid).values(created_at=signed))
+    db.add(Event(user_id=uid, name="library_imported", props={"book_count": 3}, created_at=signed))
+    db.add(Event(user_id=uid, name="dna_first_shown", props={"book_count": 5},
+                 created_at=signed + timedelta(days=3)))
+    h2 = await _user(client, "fwb")                       # late: book and DNA after the first week
+    uid2 = await _uid(db, "fwb")
+    late = datetime.now(timezone.utc) - timedelta(days=30)
+    await client.post("/api/entries", json={"title": "Late book"}, headers=h2)
+    await db.execute(update(User).where(User.id == uid2).values(created_at=late))
+    db.add(Event(user_id=uid2, name="dna_first_shown", props={"book_count": 5}, created_at=late + timedelta(days=9)))
+    await db.commit()
+    week = {s["key"]: s["count"] for s in (await event_service.funnel(db))["first_week"]}
+    assert week == {"day_one_book": 1, "imported": 1, "dna_in_week": 1}

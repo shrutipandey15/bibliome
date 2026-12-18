@@ -103,6 +103,7 @@ async def _entries(db: AsyncSession, user_id: uuid.UUID) -> list[dict[str, Any]]
             "intensity": e.intensity,
             "quote": e.quote,
             "notes": e.notes,
+            "imported_rating": e.imported_rating,
             "finish_thought": e.finish_thought,
             "arc": {
                 "start": e.arc_start_emotion_id,

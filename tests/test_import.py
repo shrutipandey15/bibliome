@@ -66,3 +66,44 @@ async def test_storygraph_import(client):
     assert r.json()["imported"] == 1
     r = await client.get("/api/entries?q=overstory", headers=headers)
     assert r.json()["total"] == 1
+
+
+GOODREADS_FULL_CSV = (
+    "Book Id,Title,Author,ISBN,ISBN13,My Rating,Exclusive Shelf,Bookshelves,My Review,Private Notes,Date Read\n"
+    '1,Loved It,A Writer,,,5.0,read,"favourites, read",First line<br/><br/>It&#39;s good,mine only,2025/03/01\n'
+    '2,Stopped It,B Writer,,,0,did-not-finish,"did-not-finish, favourites",,,\n'
+    '3,Someday,C Writer,,,4,to-read,to-read,,,\n'
+)
+
+
+async def test_import_keeps_the_readers_own_words_stars_and_shelves(client):
+    """G: the review and private notes become notes (HTML made plain), stars are
+    kept for ordering only, DNF is set down, and custom shelves come back for
+    the collections offer — never the status shelves."""
+    headers = await _auth(client, "full@example.com", "fulluser")
+    r = await _upload(client, headers, GOODREADS_FULL_CSV)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [s["name"] for s in body["shelves"]] == ["favourites"]
+    assert len(body["shelves"][0]["entry_ids"]) == 2
+
+    entries = {e["title"]: e for e in (await client.get("/api/entries", headers=headers)).json()["entries"]}
+    loved = entries["Loved It"]
+    assert loved["notes"] == "First line\n\nIt's good\n\nmine only"
+    assert loved["imported_rating"] == 5
+    assert loved["emotions"] == [] and loved["intensity"] is None   # stars are never a feeling
+    assert entries["Stopped It"]["status"] == "abandoned"
+    assert entries["Stopped It"]["imported_rating"] is None          # 0 = unrated
+    assert entries["Someday"]["imported_rating"] is None             # never opened
+
+
+async def test_a_book_already_shelved_still_joins_its_goodreads_shelf(client):
+    headers = await _auth(client, "dupe@example.com", "dupeuser")
+    r = await client.post("/api/entries", json={"title": "Loved It", "author": "A Writer"}, headers=headers)
+    existing = r.json()["id"]
+    r = await _upload(client, headers, GOODREADS_FULL_CSV)
+    body = r.json()
+    assert body["skipped"] == 1
+    favourites = body["shelves"][0]
+    assert favourites["name"] == "favourites"
+    assert existing in favourites["entry_ids"] and len(favourites["entry_ids"]) == 2
