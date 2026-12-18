@@ -54,8 +54,11 @@ DEK, and any plaintext prose.
 | | encrypted | why |
 |---|---|---|
 | entry prose | **yes** (`journal_entries.ciphertext`) | it's the incriminating part, and nothing server-side needs it |
+| entry title and linked book | **yes**, sealed with the prose (since F, Dec 2026) | which book someone wrote privately about is as personal as the prose |
 | entry date | no | required to order and page "one continuous book" |
 | emotion tags + strength | **no** (`journal_emotions`) | the only thing DNA needs, and not incriminating |
+
+Since F the sealed plaintext is a JSON envelope `{"bibliome_journal": 2, title, text, book: {id, title} | null}`; anything else decrypted is a pre-F entry and is all prose. No server-side migration.
 
 Prose encrypted, tags readable. That split is the whole design: it buys the
 strongest privacy claim available while keeping the feature that justifies the
