@@ -155,11 +155,6 @@ WEATHER: list[dict] = [
 ]
 
 # ── 4. While you weren't looking ──────────────────────────────────────────────
-FALLOW_OPENERS: list[str] = [
-    "A fallow week.",
-    "A fallow week. The field is resting.",
-    "A quiet week on your shelf. Some stories are happy to wait.",
-]
 WHILE_AWAY_TEASE = "Something happened on your shelf while you weren't looking."
 # Outside news about a book on the shelf (Wikidata, Wikipedia page views).
 # Drafted by Claude for Shruti to edit. Fields: {book}, {author}, {n}, {x}, {date}.
@@ -365,8 +360,6 @@ def missing_copy(emotion_slugs, archetype_ids) -> list[str]:
             _check(f"SUBJECTS[{lead}].{s['id']}", s["text"])
     for w in WEATHER:
         _check(f"WEATHER.{w['id']}", w["text"])
-    for i, line in enumerate(FALLOW_OPENERS):
-        _check(f"FALLOW_OPENERS[{i}]", line)
     for i, line in enumerate(WAITING_CLUES):
         _check(f"WAITING_CLUES[{i}]", line)
     for q in QUESTIONS:
