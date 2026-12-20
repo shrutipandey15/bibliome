@@ -1,18 +1,20 @@
-# Held deliberately. Bumping to fastapi 0.141.1/starlette 1.6.0 clears all 17
-# pip-audit CVEs but reproducibly deadlocks POST /api/entries under test: the
-# request's own DB session sits idle-in-transaction after fetching
-# entry_emotions while the _feed_catalog background task's `INSERT INTO books
-# ... ON CONFLICT` waits on the same row's lock. Something in the version jump
-# changed the ordering between request-session teardown and background-task
-# execution. Needs an app-level fix (commit/close the request session before
-# background tasks can touch the same rows) before this bump is safe — see
-# tests/test_book_aggregates.py::test_same_book_differently_cased_resolves_to_one_book_id.
+# Held: the starlette CVEs can't be cleared without also bumping fastapi.
+# fastapi 0.115 pins starlette >=0.37.2,<0.39, but the only *applicable*
+# starlette CVE here — the form-parse DoS (PYSEC-2026-1943), and it's already
+# blunted by the Cloudflare request-body limit — is first fixed in 0.40. The
+# full jump to fastapi 0.141 / starlette 1.6 clears all of them but reintroduces
+# a background-task deadlock on the write paths: the request session holds a
+# books-row lock while _feed_catalog's `INSERT ... ON CONFLICT` background task
+# waits on it. Fixing that needs an app-level change — commit the request
+# session before scheduling background tasks, in every write endpoint across
+# entries.py and journal.py — which is a separate, test-heavy change. Deferred.
+# PyJWT below is independent of all this and was bumped (cleared 15 CVEs).
 fastapi==0.115.0
 uvicorn[standard]==0.30.0
 sqlalchemy[asyncio]==2.0.35
 asyncpg==0.30.0  # first release with Python 3.13 support; also fine on 3.12 (Docker, CI)
 alembic==1.13.0
-PyJWT==2.13.0
+PyJWT==2.15.1
 # passlib removed: nothing imported it. auth_service calls bcrypt directly, so
 # the fragile passlib-1.7.4 / bcrypt-4.x pairing was never in the login path.
 bcrypt==4.0.1
