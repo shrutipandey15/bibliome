@@ -139,6 +139,8 @@ class EntryEmotion(Base):
     )
     emotion_id: Mapped[str] = mapped_column(String(30), nullable=False)
     strength: Mapped[int] = mapped_column(Integer, default=5)
+    # When the feeling was added (migration 053); NULL for feelings from before.
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("entry_id", "emotion_id", name="uq_entry_emotion"),

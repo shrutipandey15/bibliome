@@ -48,7 +48,7 @@ def _personas():
 
 def _all_text(d):
     """Everything a reader can see: notification, page, action."""
-    parts = [d["subject"], d.get("intro") or "", d["action"]["label"]]
+    parts = [d["subject"], d.get("intro") or "", (d["action"] or {}).get("label", "")]
     for s in d["sections"]:
         parts += [s["title"], s["body"], s["tease"], s.get("button", "")]
     return "\n".join(parts)
@@ -65,31 +65,45 @@ def test_every_persona_gets_a_full_digest(persona):
     d = _build(books, v2)
     assert d["subject"] and d["lead"]
     assert len(d["sections"]) >= 2          # a lead plus at least one smaller
-    assert d["action"]["link"].startswith("/")
+    assert d["action"] is None or d["action"]["link"].startswith("/")
 
 
-@pytest.mark.parametrize("persona", ["new", "one_book"])
-def test_new_readers_lead_with_dna_waiting_to_add_book(persona):
-    books, v2 = _personas()[persona]
+def test_an_empty_shelf_leads_with_dna_waiting_to_add_book():
+    books, v2 = _personas()["new"]
     d = _build(books, v2)
     assert d["lead"] == "dna_waiting"
     assert d["sections"][0]["link"] == "/?add=1"
 
 
+def test_a_reader_with_books_opens_on_their_week_then_the_dna_nudge():
+    books, v2 = _personas()["one_book"]
+    d = _build(books, v2)
+    assert d["lead"] == "this_week"
+    assert "dna_waiting" in [s["kind"] for s in d["sections"]]
+
+
 def test_revealed_is_sent_exactly_once_after_the_archetype_arrives():
     books, _ = _personas()["twenty_quiet"]
-    waited = [{"lead": "dna_waiting"}]
-    assert _build(books, ENOUGH, waited)["lead"] == "revealed"
-    assert _build(books, ENOUGH, [{"lead": "revealed"}, *waited])["lead"] != "revealed"
+    def kinds(history):
+        return [s["kind"] for s in _build(books, ENOUGH, history)["sections"]]
+    waited = [{"lead": "dna_waiting", "sections": [{"kind": "dna_waiting"}]}]
+    assert "revealed" in kinds(waited)
+    # Once shown it is in the history as a section, and the history keeps "lead"
+    # for issues from before this_week led; either way it isn't shown again.
+    assert "revealed" not in kinds([{"lead": "revealed"}, *waited])
+    shown = {"lead": "this_week", "sections": [{"kind": "this_week"}, {"kind": "revealed"}]}
+    assert "revealed" not in kinds([shown, *waited])
     # Had an archetype before the digest ever ran: nothing to reveal.
-    assert _build(books, ENOUGH, [])["lead"] != "revealed"
+    assert "revealed" not in kinds([])
 
 
-def test_a_quiet_week_is_still_warm_and_full():
+def test_a_quiet_week_says_so_plainly_and_is_still_full():
     books, v2 = _personas()["twenty_quiet"]
     d = _build(books, v2)
-    opening = d.get("intro") or d["sections"][0]["body"]
-    assert any(opening.startswith(o) for o in copy.FALLOW_OPENERS)
+    assert d["sections"][0]["kind"] == "this_week"
+    assert d["sections"][0]["body"] == copy.WEEK["quiet"]["playful"]
+    assert d["subject"] == copy.HEADLINES["quiet"]["playful"]
+    assert len(d["sections"]) >= 3
 
 
 # ── Tone ──────────────────────────────────────────────────────────────────────
@@ -112,8 +126,9 @@ def test_one_main_button_and_one_held_back_reveal(persona):
     d = _build(books, v2)
     lead, *smaller = d["sections"]
     assert lead.get("button") and not any(s.get("button") for s in smaller)
-    # The notification shows the lead's tease; the page reveals the rest.
-    assert lead["tease"] != lead["body"] or lead["kind"] in ("past_self", "drift")
+    # The notification shows the lead's tease; the page reveals the rest. The
+    # week's first sentence is the tease; its books and notes are on the page.
+    assert lead["tease"] != lead["body"] or lead["kind"] in ("past_self", "drift", "this_week")
 
 
 # ── Privacy ───────────────────────────────────────────────────────────────────
@@ -140,11 +155,13 @@ def test_an_archetype_letter_is_never_sent_twice():
     assert seen
 
 
-def test_the_same_lead_does_not_repeat_when_another_is_available():
+def test_the_back_pages_change_every_week():
     books, v2 = _personas()["active"]
+    back = {"archetype_letter", "while_away", "drift", "weather", "emotion_of_week"}
     first = _build(books, v2)
-    second = _build(books, v2, [{"lead": first["lead"], "subject_id": first["subject_id"]}])
-    assert second["lead"] != first["lead"]
+    shown = {s["kind"] for s in first["sections"]} & back
+    second = _build(books, v2, [first])
+    assert shown and not ({s["kind"] for s in second["sections"]} & back & shown)
 
 
 def test_subjects_do_not_repeat_within_eight_weeks():

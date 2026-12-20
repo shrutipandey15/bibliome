@@ -48,6 +48,13 @@ async def get_digest(
                 BookEntry.id == uuid.UUID(s["data"]["entry_id"]), BookEntry.user_id == current_user.id,
             ))).scalar_one_or_none()
             s["reveal"] = {"note": e.notes, "finish_thought": e.finish_thought} if e else None
+        # This week's own notes, read live for the same reason.
+        if s["kind"] == "this_week" and s["data"].get("books"):
+            ids = [uuid.UUID(b["entry_id"]) for b in s["data"]["books"]]
+            rows = (await db.execute(select(BookEntry.id, BookEntry.notes, BookEntry.finish_thought).where(
+                BookEntry.id.in_(ids), BookEntry.user_id == current_user.id))).all()
+            s["reveal"] = {"notes": {str(r.id): ((r.notes or "").strip() or (r.finish_thought or "").strip())
+                                     for r in rows if (r.notes or "").strip() or (r.finish_thought or "").strip()}}
         if s["kind"] == "weekly_question":
             a = (await db.execute(select(QuestionAnswer).where(
                 QuestionAnswer.user_id == current_user.id, QuestionAnswer.period == row.period,
@@ -57,7 +64,8 @@ async def get_digest(
                            "results": await question_service.results(db, rp) if rp else None}
         sections.append(s)
     return {"period": row.period, "subject": row.subject, "intro": d.get("intro"),
-            "sections": sections, "action": d.get("action"), "sent_at": row.sent_at}
+            "sections": sections, "action": d.get("action"), "sent_at": row.sent_at,
+            "voice": d.get("voice")}
 
 
 class ClickIn(BaseModel):

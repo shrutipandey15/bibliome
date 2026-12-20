@@ -46,6 +46,7 @@ class NotificationPrefs(Base):
     __table_args__ = (
         CheckConstraint("digest_day BETWEEN 0 AND 6", name="ck_prefs_digest_day"),
         CheckConstraint("digest_hour BETWEEN 0 AND 23", name="ck_prefs_digest_hour"),
+        CheckConstraint("recap_voice IN ('playful', 'plain')", name="ck_prefs_recap_voice"),
         CheckConstraint("fact_hour BETWEEN 0 AND 23", name="ck_prefs_fact_hour"),
     )
 
@@ -60,6 +61,8 @@ class NotificationPrefs(Base):
     # When the weekly digest is due, in `timezone`. Python weekday: 6 = Sunday.
     digest_day: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="6", default=6)
     digest_hour: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="9", default=9)
+    # The weekly digest's voice (H): 'playful' or 'plain', same facts.
+    recap_voice: Mapped[str] = mapped_column(String(10), nullable=False, server_default="playful", default="playful")
     # The daily book fact: on by default, at this local hour.
     fact_enabled: Mapped[bool] = mapped_column(nullable=False, server_default="true", default=True)
     fact_hour: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="10", default=10)

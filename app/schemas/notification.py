@@ -1,3 +1,4 @@
+from typing import Literal
 import uuid
 from datetime import datetime
 
@@ -31,6 +32,7 @@ class NotificationPrefsResponse(BaseModel):
     digest_hour: int
     fact_enabled: bool
     fact_hour: int
+    recap_voice: Literal["playful", "plain"] = "playful"
 
     model_config = {"from_attributes": True}
 
@@ -44,3 +46,4 @@ class NotificationPrefsUpdate(BaseModel):
     digest_hour: int | None = Field(default=None, ge=0, le=23)
     fact_enabled: bool | None = None
     fact_hour: int | None = Field(default=None, ge=0, le=23)
+    recap_voice: Literal["playful", "plain"] | None = None

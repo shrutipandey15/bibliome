@@ -69,6 +69,8 @@ SUBJECTS: dict[str, list[dict]] = {
 
 # ── Section titles (small caps label above each section) ──────────────────────
 TITLES: dict[str, str] = {
+    "this_week": "this week",
+    "change": "what changed",
     "past_self": "a line from your past self",
     "archetype_letter": "a letter from your archetype",
     "weather": "your shelf's weather",
@@ -82,6 +84,7 @@ TITLES: dict[str, str] = {
 
 # ── Main button label, per lead section ───────────────────────────────────────
 BUTTONS: dict[str, str] = {
+    "this_week": "Open your shelf",
     "past_self": "Read it again",
     "archetype_letter": "Open your letter",
     "weather": "See the full forecast",
@@ -254,10 +257,93 @@ ACTIONS: dict[str, str] = {
     "tag_emotion": "Tag one book with {emotion}",
     "retag": "Re-tag {book} in one tap",
     "add_book": "Log the book you're reading now",
+    # Fields: {book}, a book finished this week with no feeling yet.
+    "feel_book": "Give {book} a feeling",
 }
 
 NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven",
                 "eight", "nine", "ten", "eleven", "twelve"]
+
+
+# ── This week (H): the reader's own week, told in order ───────────────────────
+# Drafted by Claude for Shruti to edit. Every entry is {"playful": ..., "plain": ...};
+# Plain says the same facts without the teasing (handoff 8.3). One sentence each:
+# the digest strings them together, strongest first, at most four.
+# Fields: {book}, {day} ("Tuesday"), {emotion}, {author}, {N} a number in words
+# with a capital ("Two"), {k} a number in words, {books} a list of titles.
+WEEK: dict[str, dict[str, str]] = {
+    "finished_ten": {"playful": "You finished {book} on {day} and gave it a ten.",
+                     "plain": "You finished {book} on {day} and gave it 10."},
+    "finished_felt": {"playful": "You finished {book} on {day}, and it left you with {emotion}.",
+                      "plain": "You finished {book} on {day}. Strongest feeling: {emotion}."},
+    "finished_unfelt": {"playful": "You finished {book} on {day} and haven't said how it felt yet.",
+                        "plain": "You finished {book} on {day}. No feeling logged yet."},
+    "then_felt": {"playful": "Then {book} on {day}: {emotion}.",
+                  "plain": "You finished {book} on {day}. Strongest feeling: {emotion}."},
+    "then_unfelt": {"playful": "Then {book} on {day}, still without a feeling.",
+                    "plain": "You finished {book} on {day}. No feeling logged yet."},
+    "same_author": {"playful": "{N} {author} books in one week.",
+                    "plain": "{N} of this week's books are by {author}."},
+    "set_down": {"playful": "You set {book} down on {day}. Not every book is for every week.",
+                 "plain": "You set {book} down on {day}."},
+    "started_one": {"playful": "{book} has been open since {day}.",
+                    "plain": "You started {book} on {day}."},
+    "started_also": {"playful": "And you opened {books}.",
+                     "plain": "You also started {books}."},
+    "older": {"playful": "You also went back and gave feelings to {k} books from before.",
+              "plain": "You also logged feelings for {k} older books."},
+    "older_one": {"playful": "You also went back to {book} and said how it felt.",
+                  "plain": "You also logged a feeling for {book}."},
+    "back": {"playful": "Welcome back.", "plain": "Welcome back."},
+    "quiet_open": {"playful": "A quiet week. {book} is still open where you left it.",
+                   "plain": "A quiet week. Still open: {book}."},
+    "quiet": {"playful": "A quiet week. Nothing logged, and nothing needs to be.",
+              "plain": "A quiet week."},
+}
+
+# The cover's headline, and the notification's subject. Fields as above.
+HEADLINES: dict[str, dict[str, str]] = {
+    "ten": {"playful": "{book} got a ten", "plain": "{book}: 10 out of 10"},
+    "finished_many": {"playful": "{N} books, one week", "plain": "{N} books finished"},
+    "finished_one": {"playful": "{book}, finished", "plain": "You finished {book}"},
+    "set_down": {"playful": "{book}, set down", "plain": "You set down {book}"},
+    "started": {"playful": "Into {book}", "plain": "You started {book}"},
+    "back": {"playful": "Back with {book}", "plain": "Welcome back"},
+    "quiet": {"playful": "A quiet week", "plain": "A quiet week"},
+}
+
+# What changed: at most one, only when it's true. Fields: {book}, {when}
+# ("March", "March 2025"), {emotion}, {week_emotion}, {usual}, {old}, {new},
+# {archetype}, {stated} (a feeling the reader said they read for).
+CHANGE: dict[str, dict[str, str]] = {
+    "archetype": {"playful": "You read like the {new} now. Not the {old} anymore.",
+                  "plain": "Your archetype changed from {old} to {new}."},
+    "ten_since": {"playful": "{book} is your first ten since {when}.",
+                  "plain": "{book} is your first 10 since {when}."},
+    "ten_first": {"playful": "{book} is the first book you've ever given a ten.",
+                  "plain": "{book} is your first 10."},
+    "first_feeling": {"playful": "{emotion} turned up on your shelf for the first time, with {book}.",
+                      "plain": "First time you logged {emotion}: {book}."},
+    "differs": {"playful": "This week ran on {week_emotion}. Your shelf usually runs on {usual}.",
+                "plain": "This week's top feeling was {week_emotion}; usually it's {usual}."},
+    "season": {"playful": "Lately you read like {archetype}.",
+               "plain": "Your recent reading looks most like {archetype}."},
+    "set_down_since": {"playful": "{book} is the first book you've set down since {when}.",
+                       "plain": "{book} is the first book you've set down since {when}."},
+    "gap_closed": {"playful": "You read for {stated}, and this week you got it.",
+                   "plain": "You read for {stated}. This week's books gave you {stated}."},
+    "gap_opened": {"playful": "You read for {stated}. It didn't turn up this week.",
+                   "plain": "You read for {stated}. This week's books didn't include it."},
+}
+
+# A line from your past self, tied to this week when it can be. The note itself
+# is never copied into the digest; the page reads it live. Fields: {When}
+# ("Two years"), {book}, {author}, {emotion}.
+PAST_INTROS: dict[str, str] = {
+    "author": "{When} ago you wrote this about {book}, another {author}:",
+    "emotion": "{When} ago, {book} left you with {emotion} too. You wrote:",
+    "plain": "{When} ago you wrote this about {book}:",
+}
 
 
 def missing_copy(emotion_slugs, archetype_ids) -> list[str]:
@@ -285,4 +371,10 @@ def missing_copy(emotion_slugs, archetype_ids) -> list[str]:
         _check(f"WAITING_CLUES[{i}]", line)
     for q in QUESTIONS:
         _check(f"QUESTIONS.{q['id']}", q["text"])
+    for group, entries in (("WEEK", WEEK), ("HEADLINES", HEADLINES), ("CHANGE", CHANGE)):
+        for key, voices in entries.items():
+            for voice in ("playful", "plain"):
+                _check(f"{group}[{key}].{voice}", voices.get(voice))
+    for key, text in PAST_INTROS.items():
+        _check(f"PAST_INTROS[{key}]", text)
     return missing
