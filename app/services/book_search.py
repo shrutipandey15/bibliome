@@ -42,6 +42,9 @@ class BookResult:
     _score: float = field(default=0.0, repr=False)
     _source: str = field(default="", repr=False)
     _isbn_10: str | None = field(default=None, repr=False)
+    # The any-language cover this result's English one stands in for: a copy of
+    # the book still wearing it is corrected, any other cover is left alone.
+    _replaces_cover: str | None = field(default=None, repr=False)
     # From a "(Twisted, #1)" title suffix (fix brief #15). None when there's none.
     series: str | None = None
     series_index: str | None = None
@@ -362,13 +365,30 @@ async def _search_google(client: httpx.AsyncClient, query: str, limit: int = 8) 
 
     return results
 
+def _english_edition(doc: dict) -> dict:
+    """The English edition Open Library picked for this work, if it is one.
+
+    A work's own cover and ISBNs come from any edition at all: "Threshing Day"
+    wore "Dia da Ceifa". The title has to match too, so a book searched for in
+    another language keeps its own cover. Unlabelled language is common, and a
+    matching title is enough there."""
+    title = normalize(doc.get("title", ""))
+    for ed in (doc.get("editions") or {}).get("docs", []):
+        language = ed.get("language")
+        if (not language or "eng" in language) and title \
+                and normalize(ed.get("title", "")).startswith(title):
+            return ed
+    return {}
+
+
 async def _search_openlibrary(client: httpx.AsyncClient, query: str, limit: int = 5) -> list[BookResult]:
     """Search Open Library. Good for ISBNs, older books, and backup covers."""
     encoded = urllib.parse.quote(query)
     url = (
         f"https://openlibrary.org/search.json"
         f"?q={encoded}&limit={limit}"
-        f"&fields=title,author_name,isbn,first_publish_year,cover_i,key"
+        f"&fields=title,author_name,isbn,first_publish_year,cover_i,key,"
+        f"editions,editions.title,editions.language,editions.cover_i,editions.isbn&lang=en"
     )
 
     try:
@@ -390,12 +410,17 @@ async def _search_openlibrary(client: httpx.AsyncClient, query: str, limit: int 
 
         # Cover: prefer cover_i (their internal ID — reliable)
         cover_url = None
-        cover_i = doc.get("cover_i")
+        edition = _english_edition(doc)
+        replaces = None
+        work_cover = doc.get("cover_i")
+        cover_i = edition.get("cover_i") or work_cover
         if cover_i:
             cover_url = f"https://covers.openlibrary.org/b/id/{cover_i}-M.jpg"
+            if work_cover and work_cover != cover_i:
+                replaces = f"https://covers.openlibrary.org/b/id/{work_cover}-M.jpg"
 
         # ISBNs
-        isbns = doc.get("isbn", [])
+        isbns = (edition.get("isbn") or []) + (doc.get("isbn") or [])
         isbn_13 = isbn_10 = None
         for i in isbns:
             if len(i) == 13 and not isbn_13:
@@ -420,6 +445,7 @@ async def _search_openlibrary(client: httpx.AsyncClient, query: str, limit: int 
             description=None,  # OL search doesn't return descriptions
             _source="openlibrary",
             _isbn_10=isbn_10,
+            _replaces_cover=replaces,
         ))
 
     return results
@@ -449,7 +475,7 @@ def _merge_and_rank(
         for existing in merged:
             if _is_same_book(existing, result):
                 # Merge: fill gaps with the new result's data
-                if not existing.cover_url and result.cover_url:
+                if result.cover_url and existing.cover_url in (None, "", result._replaces_cover):
                     existing.cover_url = result.cover_url
                 if not existing.isbn and result.isbn:
                     existing.isbn = result.isbn
@@ -516,7 +542,7 @@ async def _store_in_catalog(db: AsyncSession, results: list[BookResult]) -> None
 
         if existing:
             # Update with better data
-            if not existing.cover_url and r.cover_url:
+            if r.cover_url and existing.cover_url in (None, "", r._replaces_cover):
                 existing.cover_url = r.cover_url
             if not existing.isbn_13 and isbn_13:
                 existing.isbn_13 = isbn_13

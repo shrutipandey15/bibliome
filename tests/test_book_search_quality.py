@@ -115,3 +115,56 @@ def test_a_title_cut_inside_its_brackets_is_closed():
         assert bs.close_brackets(whole) == whole
     assert bs.close_brackets("A [Box (Set") == "A [Box (Set)]"
     assert bs.close_brackets("Odd ) one") == "Odd ) one"     # a stray closer is left alone
+
+
+# ── An English title wears its English cover ─────────────────────────────────
+
+def _cover(i):
+    return f"https://covers.openlibrary.org/b/id/{i}-M.jpg"
+
+
+async def _ol(*docs):
+    import httpx
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json={"docs": list(docs)}))
+    async with httpx.AsyncClient(transport=transport) as client:
+        return await bs._search_openlibrary(client, "q")
+
+
+THRESHING = {
+    "title": "Threshing Day", "author_name": ["Rebecca Yarros"], "cover_i": 1, "isbn": ["9788542200000"],
+    "editions": {"docs": [{"title": "Threshing Day (Wing and Claw Collection)", "cover_i": 2,
+                           "isbn": ["9781682818084"]}]},
+}
+
+
+async def test_the_english_edition_gives_the_cover_and_isbn():
+    [r] = await _ol(THRESHING)
+    assert (r.cover_url, r.isbn) == (_cover(2), "9781682818084")
+
+
+async def test_a_translation_or_a_retitled_edition_is_not_used():
+    for ed in ({"title": "Bai nian gu du", "language": ["chi"], "cover_i": 9},
+               {"title": "One Hundred Years of Solitude", "language": ["eng"], "cover_i": 9}):
+        [r] = await _ol({"title": "Cien años de soledad", "author_name": ["Gabriel García Márquez"],
+                         "cover_i": 1, "editions": {"docs": [ed]}})
+        assert r.cover_url == _cover(1)
+    [r] = await _ol({"title": "Dracula", "author_name": ["Bram Stoker"], "cover_i": 1})
+    assert r.cover_url == _cover(1)
+
+
+async def test_a_saved_foreign_cover_is_corrected_and_any_other_is_kept(db):
+    from app.models.book import Book
+    for saved, expected in ((_cover(1), _cover(2)), (_cover(77), _cover(77))):
+        local = R("Threshing Day", "Rebecca Yarros", cover=saved, source="local")
+        [found] = await _ol(THRESHING)
+        assert _merge_and_rank([local, found], "threshing day")[0].cover_url == expected
+
+        book = Book(title="Threshing Day", author="Rebecca Yarros", cover_url=saved, source="openlibrary",
+                    title_normalized="threshing day", author_normalized="rebecca yarros")
+        db.add(book)
+        await db.flush()
+        [found] = await _ol(THRESHING)
+        await bs._store_in_catalog(db, [found])
+        assert book.cover_url == expected
+        await db.delete(book)
+        await db.flush()
