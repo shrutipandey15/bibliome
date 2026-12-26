@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.models.reaction_kinds import ChatReactionKind
+
 Visibility = Literal["private", "community", "public"]
 
 
@@ -106,13 +108,6 @@ class JoinedCollection(BaseModel):
 
 
 # ── Collection chat (#6) ──
-
-# Same vocabulary as resonance threads (app/schemas/resonance.py) — one shared
-# set of non-emoji reaction marks across both chat surfaces, not one per room.
-ChatReactionKind = Literal[
-    "resonated", "noted", "reconsidered", "warm", "underlined", "quotable", "chills",
-]
-
 
 class CollectionMessageCreate(BaseModel):
     body: str = Field(min_length=1, max_length=2000)

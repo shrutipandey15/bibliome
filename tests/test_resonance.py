@@ -426,19 +426,19 @@ async def test_reacting_to_a_letter_is_idempotent_and_visible_to_both_readers(cl
         f"/api/threads/{thread_id}/messages/{mid}/react", json={"kind": kind, "on": on}, headers=h,
     )
 
-    r = await react(hb, "warm")
+    r = await react(hb, "love")
     assert r.status_code == 200, r.text
-    assert r.json() == {"my_reactions": ["warm"], "reaction_counts": {"warm": 1}}
+    assert r.json() == {"my_reactions": ["love"], "reaction_counts": {"love": 1}}
 
     # Reacting again doesn't double-count; unlike Echo this isn't author-only —
     # the sender (ha) sees it too.
-    await react(hb, "warm")
+    await react(hb, "love")
     messages = (await client.get(f"/api/threads/{thread_id}/messages", headers=ha)).json()["messages"]
     reacted = next(m for m in messages if m["id"] == mid)
-    assert reacted["reaction_counts"] == {"warm": 1}
+    assert reacted["reaction_counts"] == {"love": 1}
     assert reacted["my_reactions"] == []  # ha didn't react; this is ha's own state
 
-    r = await react(hb, "warm", on=False)
+    r = await react(hb, "love", on=False)
     assert r.json() == {"my_reactions": [], "reaction_counts": {}}
 
 
@@ -469,7 +469,7 @@ async def test_reacting_notifies_the_letters_author_but_not_on_removal(client):
     assert n is not None
     assert n.user_id == author_id
     assert n.payload["message_id"] == mid
-    assert n.payload["kind"] == "chills"
+    assert n.payload["kind"] == "whoa"
 
     # Un-reacting is not news — no second notification for the removal.
     await react(hb, "chills", on=False)
@@ -496,9 +496,9 @@ async def test_switching_ones_own_reaction_updates_the_kind_without_inflating_th
         f"/api/threads/{thread_id}/messages/{mid}/react", json={"kind": kind, "on": on}, headers=h,
     )
 
-    await react(hb, "underlined")
-    await react(hb, "underlined", on=False)  # the frontend's own "switch" sequence
-    await react(hb, "chills")
+    await react(hb, "love")
+    r = await react(hb, "whoa")  # takes the place of the first
+    assert r.json() == {"my_reactions": ["whoa"], "reaction_counts": {"whoa": 1}}
 
     async with async_session() as s:
         n = (await s.execute(
@@ -506,7 +506,7 @@ async def test_switching_ones_own_reaction_updates_the_kind_without_inflating_th
         )).scalars().first()
 
     assert n.payload["count"] == 1
-    assert n.payload["kind"] == "chills"
+    assert n.payload["kind"] == "whoa"
     assert n.payload["actors"] == ["sasha"]
 
 

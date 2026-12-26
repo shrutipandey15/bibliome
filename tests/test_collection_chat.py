@@ -331,19 +331,19 @@ async def test_reacting_is_idempotent_both_ways(client):
         f"/api/collections/{cid}/messages/{mid}/react", json={"kind": kind, "on": on}, headers=h,
     )
 
-    r = await react(friend, "resonated", True)
+    r = await react(friend, "exactly", True)
     assert r.status_code == 200, r.text
-    assert r.json() == {"my_reactions": ["resonated"], "reaction_counts": {"resonated": 1}}
+    assert r.json() == {"my_reactions": ["exactly"], "reaction_counts": {"exactly": 1}}
 
     # Reacting again with the same kind does not double-count.
-    r = await react(friend, "resonated", True)
-    assert r.json()["reaction_counts"] == {"resonated": 1}
+    r = await react(friend, "exactly", True)
+    assert r.json()["reaction_counts"] == {"exactly": 1}
 
-    r = await react(friend, "resonated", False)
+    r = await react(friend, "exactly", False)
     assert r.json() == {"my_reactions": [], "reaction_counts": {}}
 
     # Unreacting when there's nothing to remove is a no-op, not an error.
-    r = await react(friend, "resonated", False)
+    r = await react(friend, "exactly", False)
     assert r.status_code == 200
 
 
@@ -355,12 +355,12 @@ async def test_a_reaction_is_visible_to_every_member_not_just_the_reactor(client
     mid = (await _say(client, owner, cid, "hello")).json()["id"]
 
     await client.post(
-        f"/api/collections/{cid}/messages/{mid}/react", json={"kind": "noted"}, headers=friend,
+        f"/api/collections/{cid}/messages/{mid}/react", json={"kind": "yes"}, headers=friend,
     )
 
     messages = (await _read(client, owner, cid)).json()["messages"]
     reacted = next(m for m in messages if m["id"] == mid)
-    assert reacted["reaction_counts"] == {"noted": 1}
+    assert reacted["reaction_counts"] == {"yes": 1}
     # The message author didn't react — my_reactions is from THEIR point of view.
     assert reacted["my_reactions"] == []
 
@@ -376,18 +376,38 @@ async def test_an_invalid_reaction_kind_is_refused(client):
     assert r.status_code == 422  # pydantic Literal rejects it before the service even runs
 
 
-async def test_the_newer_literary_reaction_kinds_work_the_same_way(client):
-    # underlined / quotable / chills — added alongside the original four.
+async def test_former_marks_read_as_the_nearest_current_one(client):
+    from app.database import async_session
+    from app.models.collection import CollectionMessageReaction
+
     owner = await _auth(client, "o@example.com", "owner")
     friend = await _auth(client, "f@example.com", "friend")
+    friend_id = uuid.UUID(await _me(client, friend))
     cid, _book = await _room(client, owner, friend)
     mid = (await _say(client, owner, cid, "a line worth keeping")).json()["id"]
 
-    r = await client.post(
-        f"/api/collections/{cid}/messages/{mid}/react", json={"kind": "quotable"}, headers=friend,
+    async def given_before():
+        async with async_session() as s:
+            s.add_all([CollectionMessageReaction(message_id=uuid.UUID(mid), user_id=friend_id, kind=k)
+                       for k in ("underlined", "quotable")])
+            await s.commit()
+
+    react = lambda kind, on=True: client.post(
+        f"/api/collections/{cid}/messages/{mid}/react", json={"kind": kind, "on": on}, headers=friend,
     )
-    assert r.status_code == 200, r.text
-    assert r.json() == {"my_reactions": ["quotable"], "reaction_counts": {"quotable": 1}}
+
+    # Both mean "love" now, and one reader is still one reader.
+    await given_before()
+    seen = next(m for m in (await _read(client, owner, cid)).json()["messages"] if m["id"] == mid)
+    assert seen["reaction_counts"] == {"love": 1}
+
+    # They can be taken back, and swapped for another.
+    assert (await react("love", False)).json() == {"my_reactions": [], "reaction_counts": {}}
+    await given_before()
+    assert (await react("funny")).json() == {"my_reactions": ["funny"], "reaction_counts": {"funny": 1}}
+
+    # An app that hasn't refreshed still sends the old names.
+    assert (await react("chills")).json() == {"my_reactions": ["whoa"], "reaction_counts": {"whoa": 1}}
 
 
 async def test_reacting_notifies_the_authors_but_not_on_removal(client):
@@ -402,7 +422,7 @@ async def test_reacting_notifies_the_authors_but_not_on_removal(client):
     mid = (await _say(client, owner, cid, "hello")).json()["id"]
 
     r = await client.post(
-        f"/api/collections/{cid}/messages/{mid}/react", json={"kind": "underlined"}, headers=friend,
+        f"/api/collections/{cid}/messages/{mid}/react", json={"kind": "love"}, headers=friend,
     )
     assert r.status_code == 200, r.text
 
@@ -413,11 +433,11 @@ async def test_reacting_notifies_the_authors_but_not_on_removal(client):
     assert n is not None
     assert str(n.user_id) == owner_id
     assert n.payload["message_id"] == mid
-    assert n.payload["kind"] == "underlined"
+    assert n.payload["kind"] == "love"
 
     # The message's own author reacting to it is a self-reaction — no notification.
     await client.post(
-        f"/api/collections/{cid}/messages/{mid}/react", json={"kind": "noted"}, headers=owner,
+        f"/api/collections/{cid}/messages/{mid}/react", json={"kind": "yes"}, headers=owner,
     )
     async with async_session() as s:
         count = len((await s.execute(
@@ -1050,10 +1070,10 @@ async def test_deletes_and_reactions_reach_the_open_room(client, monkeypatch):
     mid = (await _say(client, owner, cid, "oops")).json()["id"]
     base = f"/api/collections/{cid}/messages/{mid}"
 
-    await client.post(f"{base}/react", json={"kind": "warm", "on": True}, headers=owner)
-    await client.post(f"{base}/react", json={"kind": "warm", "on": False}, headers=owner)
+    await client.post(f"{base}/react", json={"kind": "love", "on": True}, headers=owner)
+    await client.post(f"{base}/react", json={"kind": "love", "on": False}, headers=owner)
     assert [(e["kind"], e["message_id"], e["reaction_counts"]) for e in calls] == [
-        ("chat_reactions", mid, {"warm": 1}), ("chat_reactions", mid, {}),
+        ("chat_reactions", mid, {"love": 1}), ("chat_reactions", mid, {}),
     ]
 
     calls.clear()

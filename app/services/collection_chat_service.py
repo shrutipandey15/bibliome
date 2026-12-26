@@ -30,14 +30,13 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import Select, and_, func, or_, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.book import Book
 from app.models.collection import (
     Collection, CollectionItem, CollectionMember, CollectionMessage, CollectionMessageReaction,
 )
-from app.models.reaction_kinds import CHAT_REACTION_KINDS
+from app.models.reaction_kinds import CHAT_REACTION_KINDS, set_message_reaction, tally_reactions
 from app.models.user import User
 from app.services.moderation import VERDICT_CRISIS, VERDICT_HOLD, classify_text
 from app.services.social_service import hidden_author_ids
@@ -253,27 +252,12 @@ async def delete_message(
 async def set_reaction(
     db: AsyncSession, message_id: uuid.UUID, user_id: uuid.UUID, kind: str, on: bool
 ) -> None:
-    """Toggle one reaction. Public within the room — see the model docstring on
+    """Set or clear the reader's one reaction. Public within the room — see the model docstring on
     `CollectionMessageReaction` for why this differs from Echo's author-only
-    tally. Same upsert/delete-if-present shape as `echo_service.set_reaction`."""
+    tally."""
     if kind not in CHAT_REACTION_KINDS:
         raise ChatError(f"Invalid reaction: {kind}")
-    if on:
-        stmt = pg_insert(CollectionMessageReaction).values(
-            message_id=message_id, user_id=user_id, kind=kind,
-        ).on_conflict_do_nothing(constraint="uq_collection_msg_reaction")
-        await db.execute(stmt)
-    else:
-        row = (await db.execute(
-            select(CollectionMessageReaction).where(
-                CollectionMessageReaction.message_id == message_id,
-                CollectionMessageReaction.user_id == user_id,
-                CollectionMessageReaction.kind == kind,
-            )
-        )).scalar_one_or_none()
-        if row:
-            await db.delete(row)
-    await db.flush()
+    await set_message_reaction(db, CollectionMessageReaction, message_id, user_id, kind, on)
 
 
 async def annotate_messages(
@@ -290,17 +274,7 @@ async def annotate_messages(
     if not ids:
         return {}, {}, {}
 
-    counts: dict[uuid.UUID, dict[str, int]] = {}
-    mine: dict[uuid.UUID, list[str]] = {}
-    rows = (await db.execute(
-        select(CollectionMessageReaction.message_id, CollectionMessageReaction.kind, CollectionMessageReaction.user_id)
-        .where(CollectionMessageReaction.message_id.in_(ids))
-    )).all()
-    for mid, kind, uid in rows:
-        counts.setdefault(mid, {}).setdefault(kind, 0)
-        counts[mid][kind] += 1
-        if uid == viewer_id:
-            mine.setdefault(mid, []).append(kind)
+    counts, mine = await tally_reactions(db, CollectionMessageReaction, ids, viewer_id)
 
     reply_ids = [m.reply_to_id for m in messages if m.reply_to_id is not None]
     previews: dict[uuid.UUID, dict] = {}

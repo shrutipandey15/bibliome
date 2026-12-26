@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.middleware.auth import get_current_user
 from app.middleware.rate_limit import RateLimiter
+from app.models.reaction_kinds import tally_reactions
 from app.models.notification import TIER_DIRECT
 from app.models.book import Book
 from app.models.collection import CollectionMessage, CollectionMessageReaction
@@ -863,16 +864,8 @@ async def react_to_collection_message(
             actor_id=current_user.id,
         )
 
-    rows = (await db.execute(
-        select(CollectionMessageReaction.kind, CollectionMessageReaction.user_id)
-        .where(CollectionMessageReaction.message_id == message_id)
-    )).all()
-    counts: dict[str, int] = {}
-    my_kinds: list[str] = []
-    for kind, uid in rows:
-        counts[kind] = counts.get(kind, 0) + 1
-        if uid == current_user.id:
-            my_kinds.append(kind)
+    tallies, mine = await tally_reactions(db, CollectionMessageReaction, [message_id], current_user.id)
+    counts, my_kinds = tallies.get(message_id, {}), mine.get(message_id, [])
 
     # Adding or removing, everyone with the conversation open sees the new tally.
     # The counts travel with it: the message may be older than a refetch covers.

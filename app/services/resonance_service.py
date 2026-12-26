@@ -29,7 +29,7 @@ from sqlalchemy.orm import aliased, selectinload
 from app.models.book import Book
 from app.models.book_entry import BookEntry, EntryEmotion
 from app.models.notification import TIER_DIRECT, Notification
-from app.models.reaction_kinds import CHAT_REACTION_KINDS
+from app.models.reaction_kinds import CHAT_REACTION_KINDS, set_message_reaction, tally_reactions
 from app.models.resonance import (
     STRENGTH_LIGHT,
     STRENGTH_STRONG,
@@ -694,26 +694,11 @@ async def list_messages(
 async def set_reaction(
     db: AsyncSession, message_id: uuid.UUID, user_id: uuid.UUID, kind: str, on: bool
 ) -> None:
-    """Toggle one reaction. Public within the thread — both readers already know
+    """Set or clear the reader's one reaction. Public within the thread — both readers already know
     who's who once a thread exists, unlike Echo's stranger-facing public feed."""
     if kind not in CHAT_REACTION_KINDS:
         raise ResonanceError(f"Invalid reaction: {kind}")
-    if on:
-        stmt = pg_insert(ResonanceMessageReaction).values(
-            message_id=message_id, user_id=user_id, kind=kind,
-        ).on_conflict_do_nothing(constraint="uq_resonance_msg_reaction")
-        await db.execute(stmt)
-    else:
-        row = (await db.execute(
-            select(ResonanceMessageReaction).where(
-                ResonanceMessageReaction.message_id == message_id,
-                ResonanceMessageReaction.user_id == user_id,
-                ResonanceMessageReaction.kind == kind,
-            )
-        )).scalar_one_or_none()
-        if row:
-            await db.delete(row)
-    await db.flush()
+    await set_message_reaction(db, ResonanceMessageReaction, message_id, user_id, kind, on)
 
 
 async def annotate_messages(
@@ -726,17 +711,7 @@ async def annotate_messages(
     if not ids:
         return {}, {}, {}
 
-    counts: dict[uuid.UUID, dict[str, int]] = {}
-    mine: dict[uuid.UUID, list[str]] = {}
-    rows = (await db.execute(
-        select(ResonanceMessageReaction.message_id, ResonanceMessageReaction.kind, ResonanceMessageReaction.user_id)
-        .where(ResonanceMessageReaction.message_id.in_(ids))
-    )).all()
-    for mid, kind, uid in rows:
-        counts.setdefault(mid, {}).setdefault(kind, 0)
-        counts[mid][kind] += 1
-        if uid == viewer_id:
-            mine.setdefault(mid, []).append(kind)
+    counts, mine = await tally_reactions(db, ResonanceMessageReaction, ids, viewer_id)
 
     reply_ids = [m.reply_to_id for m in messages if m.reply_to_id is not None]
     previews: dict[uuid.UUID, dict] = {}

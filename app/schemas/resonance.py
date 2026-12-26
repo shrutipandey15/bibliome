@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.models.reaction_kinds import ChatReactionKind
 from app.schemas.echo import CrisisInterstitial
 
 MatchStatus = Literal["suggested", "pending", "connected", "declined"]
@@ -22,14 +23,9 @@ MatchStrength = Literal["strong", "light"]
 # viewer is on without naming the other person.
 MatchDirection = Literal["none", "you_reached", "they_reached"]
 ReportCategory = Literal["harassment", "hate", "csam", "spam", "self_harm", "pii", "other"]
-# Same vocabulary as collection chat (app/schemas/profile.py) — one shared set
-# of non-emoji reaction marks. A count here is not the kind the module docstring
-# above warns against: that's about hiding a stranger-facing popularity signal
-# (match counts, reach totals) before consent, not an interaction detail inside
-# a thread that already exists between two people who know each other.
-ChatReactionKind = Literal[
-    "resonated", "noted", "reconsidered", "warm", "underlined", "quotable", "chills",
-]
+# Reaction counts are not the kind the module docstring above warns against: that's
+# about hiding a stranger-facing popularity signal before consent, not a detail
+# inside a thread that already exists between two people who know each other.
 
 
 class SharedEmotionOut(BaseModel):
