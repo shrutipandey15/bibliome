@@ -22,8 +22,9 @@ async def test_public_stream_is_gone(client):
 
 
 async def test_public_user_echoes_is_gone(client):
+    # /public/echoes/{id} is one echo its author opened. A person is still not an address.
     r = await client.get("/api/public/echoes/someone")
-    assert r.status_code == 404
+    assert r.status_code == 422
 
 
 async def test_entry_echo_image_endpoints_are_gone(client):

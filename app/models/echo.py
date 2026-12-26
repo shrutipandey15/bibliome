@@ -25,6 +25,7 @@ from app.database import Base
 
 # active = visible; held = auto-throttled / awaiting review; removed = taken down.
 ECHO_STATUSES = ("active", "held", "removed")
+# community = signed-in readers; public = anyone on the internet. The author decides.
 ECHO_VISIBILITIES = ("community", "public")
 REACTION_KINDS = ("felt_this", "changed_my_mind", "adding_to_list")
 
@@ -70,6 +71,9 @@ class Echo(Base):
 
     body: Mapped[str] = mapped_column(String(500), nullable=False)
     visibility: Mapped[str] = mapped_column(String(20), nullable=False, server_default="community")
+    # Set while it is "public": when people without an account could first read it.
+    # They never see replies older than this, written when only members could.
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="active")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

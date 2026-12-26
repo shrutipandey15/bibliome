@@ -49,6 +49,8 @@ class Book(Base):
     # `description` above is only search's 200-character taste.
     details: Mapped[dict | None] = mapped_column(JSONB)
     details_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Our own words (scripts/import_summaries.py). Shown instead of a fetched blurb.
+    summary: Mapped[str | None] = mapped_column(Text)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

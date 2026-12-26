@@ -96,7 +96,8 @@ class BookAbout(BaseModel):
     cover_url: str | None
     published_year: str | None
     blurb: str | None = None
-    # Where the blurb came from, always shown beside it: "google" | "openlibrary".
+    # Where the blurb came from, always shown beside it: "google" | "openlibrary",
+    # or "bibliome" for our own summary.
     blurb_source: str | None = None
     blurb_url: str | None = None
     opening: str | None = None
@@ -149,6 +150,8 @@ def _about(book: Book) -> BookAbout:
     if not d.get("blurb") and book.description and book_details.is_english(book.description):
         # Search's short taste, which only ever comes from Google.
         d.update(blurb=book.description, blurb_source="google", blurb_url=None)
+    if book.summary:
+        d.update(blurb=book.summary, blurb_source="bibliome", blurb_url=None)
     return BookAbout(
         id=book.id, title=book.title, author=book.author, cover_url=book.cover_url,
         published_year=book.published_year,
@@ -208,7 +211,7 @@ async def public_book(db: AsyncSession, book_id: uuid.UUID, before=None) -> Publ
     if before:
         await before(book)
     out = PublicAbout(**_about(book).model_dump(), feelings=await open_web_feelings(db, book.id))
-    out.listed = bool(out.feelings) and book.id in await listed_books(db)
+    out.listed = bool(out.feelings or book.summary) and book.id in await listed_books(db)
     if book.details is None:
         out.complete = False        # never asked: "no blurb" would be a claim
     return out

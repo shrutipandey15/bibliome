@@ -157,6 +157,7 @@ async def create_echo(
         read_number=read_number,
         body=body,
         visibility=visibility,
+        opened_at=func.now() if visibility == "public" else None,
         status=status,
     )
     db.add(echo)
@@ -164,10 +165,27 @@ async def create_echo(
     return echo, verdict, reason
 
 
+async def set_visibility(db: AsyncSession, echo: Echo, visibility: str) -> None:
+    """The author opens their echo to anyone, or closes it to members again."""
+    if visibility == echo.visibility:
+        return
+    echo.visibility = visibility
+    echo.opened_at = func.now() if visibility == "public" else None
+    await db.flush()
+
+
+def _readable_replies(viewer_id: uuid.UUID | None):
+    """Without an account: only replies written once the echo was open to anyone."""
+    if viewer_id is not None:
+        return EchoReply.status == "active"
+    return and_(EchoReply.status == "active", EchoReply.created_at >= (
+        select(Echo.opened_at).where(Echo.id == EchoReply.echo_id).scalar_subquery()))
+
+
 def _visibility_filter(viewer_id: uuid.UUID | None):
     """Which visibilities a viewer may see (author's own handled separately)."""
     if viewer_id is None:
-        return Echo.visibility == "public"          # anon: public only, noindex handled at edge
+        return Echo.visibility == "public"          # no account: only what its author opened
     return Echo.visibility.in_(("public", "community"))  # signed-in members: both
 
 
@@ -266,7 +284,7 @@ async def list_replies(db: AsyncSession, echo_id: uuid.UUID, viewer_id: uuid.UUI
     query = (
         select(EchoReply)
         .options(selectinload(EchoReply.author))
-        .where(EchoReply.echo_id == echo_id, EchoReply.status == "active")
+        .where(EchoReply.echo_id == echo_id, _readable_replies(viewer_id))
         .order_by(EchoReply.created_at.asc())
     )
     if hidden:
@@ -360,7 +378,7 @@ async def annotate_feed(
     ).label("rn")
     ranked = (
         select(EchoReply.id.label("rid"), rn)
-        .where(EchoReply.echo_id.in_(ids), EchoReply.status == "active")
+        .where(EchoReply.echo_id.in_(ids), _readable_replies(viewer_id))
     )
     if hidden:
         ranked = ranked.where(EchoReply.author_id.notin_(hidden))

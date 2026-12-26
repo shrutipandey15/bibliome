@@ -359,9 +359,10 @@ async def compose_profile(db: AsyncSession, viewer_id: uuid.UUID | None, owner: 
         if await is_blocked_between(db, viewer_id, owner.id):
             return None
 
-    # Private profile viewed by a stranger → minimal card, no data leak.
+    # Private means "only you": the handle they already typed, and nothing else.
+    # This used to carry the name, bio and archetype too.
     if not can_view_profile(owner, viewer_class):
-        return {"restricted": True, **_identity_strip(owner)}
+        return {"restricted": True, "handle": owner.handle}
 
     entries = await _load_entries(db, owner.id)
     entries_by_id = {e.id: e for e in entries}

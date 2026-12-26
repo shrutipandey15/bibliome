@@ -17,7 +17,11 @@ from app.schemas.echo import (
     EchoCreateResponse,
     EchoResponse,
     EchoThreadResponse,
+    EchoUpdate,
     FeedResponse,
+    PublicEcho,
+    PublicFeed,
+    PublicThread,
     ReactionResponse,
     ReactionUpdate,
     ReplyCreate,
@@ -37,6 +41,7 @@ from app.services.echo_service import (
     list_replies,
     reaction_counts,
     set_reaction,
+    set_visibility,
     viewer_reactions,
 )
 from app.services.moderation import CRISIS_RESOURCES, VERDICT_CRISIS, submit_report
@@ -215,6 +220,20 @@ async def get_echo_thread(
     )
 
 
+@router.patch("/{echo_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def change_who_reads(
+    echo_id: uuid.UUID,
+    data: EchoUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The author opens their echo to anyone, or closes it to members again."""
+    echo = (await db.execute(select(Echo).where(Echo.id == echo_id))).scalar_one_or_none()
+    if echo is None or echo.author_id != current_user.id or echo.status == "removed":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Echo not found")
+    await set_visibility(db, echo, data.visibility)
+
+
 @router.delete("/{echo_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_echo(
     echo_id: uuid.UUID,
@@ -347,3 +366,54 @@ async def report_reply(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reply not found")
     await submit_report(db, current_user.id, "reply", reply_id, data.category)
     return {"status": "received"}
+
+
+# ── Without an account ──
+#
+# Only echoes whose author chose "anyone", and only replies written since. Reading
+# is open; replying, reacting and reporting go through the routes above.
+
+public_router = APIRouter(prefix="/public/echoes", tags=["public-echoes"])
+
+public_read_limiter = RateLimiter(max_requests=60, window_seconds=60, prefix="pub_echoes")
+
+
+def _public_echo(echo: Echo, ann: FeedAnnotations | None = None) -> PublicEcho:
+    return PublicEcho(
+        id=echo.id, handle=echo.author.handle, book_title=echo.book_title, book_author=echo.book_author,
+        primary_emotion=echo.primary_emotion, secondary_emotion=echo.secondary_emotion,
+        body=echo.body, created_at=echo.created_at,
+        replies_preview=[_reply_resp(r) for r in ann.replies_for(echo.id)] if ann else [],
+        has_more_replies=ann.has_more.get(echo.id, False) if ann else False,
+    )
+
+
+@public_router.get("", response_model=PublicFeed)
+async def public_feed(
+    request: Request,
+    cursor: str | None = Query(default=None, max_length=100),
+    limit: int = Query(default=20, ge=1, le=50),
+    book_title: str | None = Query(default=None, max_length=300),
+    book_author: str | None = Query(default=None, max_length=200),
+    emotion: str | None = Query(default=None, max_length=30),
+    db: AsyncSession = Depends(get_db),
+):
+    await public_read_limiter.check(request)
+    try:
+        echoes, next_cursor = await list_feed(
+            db, None, limit=limit, cursor=cursor, emotion=emotion,
+            book_key=_book_key(book_title, book_author) if book_title else None)
+    except EchoError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    ann = await annotate_feed(db, echoes, None)
+    return PublicFeed(echoes=[_public_echo(e, ann) for e in echoes], next_cursor=next_cursor,
+                      caught_up=next_cursor is None)
+
+
+@public_router.get("/{echo_id}", response_model=PublicThread)
+async def public_thread(echo_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
+    await public_read_limiter.check(request)
+    echo = await get_visible_echo(db, echo_id, None)
+    if echo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Echo not found")
+    return PublicThread(echo=_public_echo(echo), replies=[_reply_resp(r) for r in await list_replies(db, echo_id, None)])

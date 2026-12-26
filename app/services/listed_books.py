@@ -1,7 +1,8 @@
 """Which book pages we offer to search engines, and one address for each book.
 
 A page earns it by saying something no other site does: how the book left our
-readers (`open_web_feelings`, so 5+ readers and only feelings several share).
+readers (`open_web_feelings`, so 5+ readers and only feelings several share), or
+a summary of our own (`Book.summary`).
 Every other page is a blurb found elsewhere and says `noindex`: thousands of
 those would sink the site, not lift it. All of them still open and still preview.
 """
@@ -43,10 +44,11 @@ async def listed_books(db: AsyncSession) -> list[uuid.UUID]:
         .group_by(Book.id).having(readers >= get_settings().OPEN_WEB_MIN_READERS)
         .order_by(readers.desc(), Book.popularity.desc(), Book.id)
     )).scalars().all()
+    ours = (await db.execute(select(Book).where(Book.summary.isnot(None)).order_by(Book.id))).scalars().all()
     out, seen = [], set()
-    for book in rows:
+    for book in [*ours, *rows]:
         key = same_book(book.title, book.author)
-        if key in seen or not known_outside(book) or not await open_web_feelings(db, book.id):
+        if key in seen or not known_outside(book) or not (book.summary or await open_web_feelings(db, book.id)):
             continue
         seen.add(key)
         out.append(book.id)

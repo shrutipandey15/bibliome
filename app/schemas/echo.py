@@ -21,6 +21,11 @@ class EchoCreate(BaseModel):
     entry_id: uuid.UUID | None = None
 
 
+class EchoUpdate(BaseModel):
+    """Who can read it is the only thing about a posted echo that can change."""
+    visibility: Visibility
+
+
 class PromptResponse(BaseModel):
     """The current weekly campfire question. `None` when nothing is live."""
     id: uuid.UUID
@@ -124,3 +129,29 @@ class HandleChangeRequest(BaseModel):
 
 class BlockRequest(BaseModel):
     handle: str = Field(min_length=1, max_length=50)
+
+
+class PublicEcho(BaseModel):
+    """An echo its author opened, for someone without an account. Its own shape, so
+    a field added for members can't reach the open web by accident."""
+    id: uuid.UUID
+    handle: str
+    book_title: str | None
+    book_author: str | None
+    primary_emotion: str | None
+    secondary_emotion: str | None
+    body: str
+    created_at: datetime
+    replies_preview: list[ReplyResponse] = []
+    has_more_replies: bool = False
+
+
+class PublicFeed(BaseModel):
+    echoes: list[PublicEcho]
+    next_cursor: str | None
+    caught_up: bool
+
+
+class PublicThread(BaseModel):
+    echo: PublicEcho
+    replies: list[ReplyResponse]

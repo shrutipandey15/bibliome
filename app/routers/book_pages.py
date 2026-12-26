@@ -75,7 +75,7 @@ def _body(b: PublicAbout) -> str:
     cover = _https(b.cover_url)
     parts = [
         '<div data-static class="bk"><header class="bk-topbar vb-bar"><a class="vb-mark" href="/">Biblio<em>me</em></a>'
-        '<nav class="vb-nav"><a class="bk-link" href="/books">Search</a><a class="bk-link" href="/login">Sign in</a>'
+        '<nav class="vb-nav"><a class="bk-link vb-wide" href="/echoes">Echoes</a><a class="bk-link" href="/books">Search</a><a class="bk-link" href="/login">Sign in</a>'
         '<a class="btn primary" href="/login?mode=register">Begin →</a>'
         '<span class="theme-toggle" style="visibility:hidden"></span></nav></header>'
         '<main class="bk-main"><div class="bk-side"><header class="bk-header">'
@@ -93,7 +93,8 @@ def _body(b: PublicAbout) -> str:
         source, link = SOURCES.get(b.blurb_source or ""), _https(b.blurb_url)
         credit = f'<a href="{_e(link)}" rel="noopener noreferrer">{source}</a>' if source and link else source
         parts.append(section.format("What it’s about", f'<div class="bk-notes">{_paragraphs(b.blurb)}</div>'
-                     + (f'<p class="bk-muted bk-small">From {credit}</p>' if credit else "")))
+                     + (f'<p class="bk-muted bk-small">From {credit}</p>' if credit
+                        else '<p class="bk-muted bk-small">Written for Bibliome</p>' if b.blurb_source == "bibliome" else "")))
     phrases = [EMOTIONS_BY_SLUG[s]["phrase"] for s in b.feelings if s in EMOTIONS_BY_SLUG]
     if phrases:
         chips = "".join(f'<span class="bk-tag">{_e(p)}</span>' for p in phrases)
