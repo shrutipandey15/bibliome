@@ -54,58 +54,66 @@ image_limiter = RateLimiter(max_requests=120, window_seconds=60, prefix="og-imag
 # Served when the built frontend isn't on disk — a dev box, or a deploy that
 # half-finished. A scraper still gets correct tags and a human still gets the
 # link, which beats a 500 on someone's shared card.
+_EMPTY_ROOT = '<div id="root"></div>'
+_shells: dict[Path, tuple[float, str]] = {}
 _BARE = (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">{head}</head>'
     '<body><p><a href="{url}">Open this reading DNA card on Bibliome</a></p></body></html>'
 )
 
 
-def _index_html() -> str | None:
+def _index_html(name: str = "index.html") -> str | None:
     """The built SPA shell, re-read when it changes on disk.
 
-    Cached on the function so a burst of scraper hits is one file read, but
+    Kept in memory so a burst of scraper hits is one file read, but
     keyed on mtime — a deploy rewrites index.html with new asset hashes, and
     serving the previous one would boot the SPA against chunks that have been
     deleted (the same failure the nginx no-cache rule on index.html exists to
     prevent).
     """
-    path = Path(get_settings().FRONTEND_DIR) / "index.html"
+    path = Path(get_settings().FRONTEND_DIR) / name
     try:
         mtime = path.stat().st_mtime
     except OSError:
         return None
-    if getattr(_index_html, "_mtime", None) != mtime:
+    kept = _shells.get(path)
+    if kept is None or kept[0] != mtime:
         try:
-            _index_html._body = path.read_text(encoding="utf-8")
+            kept = _shells[path] = (mtime, path.read_text(encoding="utf-8"))
         except OSError:
             return None
-        _index_html._mtime = mtime
-    return _index_html._body
+    return kept[1]
 
 
 def _tags(title: str, description: str, url: str, image: str = GENERIC_IMAGE,
-          alt: str = GENERIC_ALT, image_type: str = "image/png") -> str:
+          alt: str = GENERIC_ALT, image_type: str | None = "image/png",
+          og_type: str = "profile", listed: bool = False) -> str:
     """The head block. Everything interpolated is escaped — `handle` is
     user-controlled, and this is the one place it reaches raw HTML."""
+    # No type: somebody else's picture (a book cover), so its size isn't ours to say.
+    size = (
+        f'<meta property="og:image:type" content="{image_type}" />'
+        f'<meta property="og:image:width" content="1200" />'
+        f'<meta property="og:image:height" content="630" />'
+    ) if image_type else ""
     t, d, u, i, a = (html.escape(x, quote=True) for x in (title, description, url, image, alt))
     return (
         f"<title>{t}</title>"
         f'<meta name="description" content="{d}" />'
         # A share token is a capability link, not a page. robots.txt already
         # disallows /s/, but a scraper that ignores robots.txt still reads this.
-        f'<meta name="robots" content="noindex, nofollow" />'
+        # Book pages are "listed" once they earn it (listed_books.py).
+        f'<meta name="robots" content="{"index, follow" if listed else "noindex, follow" if og_type == "book" else "noindex, nofollow"}" />'
         f'<link rel="canonical" href="{u}" />'
-        f'<meta property="og:type" content="profile" />'
+        f'<meta property="og:type" content="{og_type}" />'
         f'<meta property="og:url" content="{u}" />'
         f'<meta property="og:title" content="{t}" />'
         f'<meta property="og:description" content="{d}" />'
         f'<meta property="og:site_name" content="Bibliome" />'
         f'<meta property="og:image" content="{i}" />'
-        f'<meta property="og:image:type" content="{image_type}" />'
-        f'<meta property="og:image:width" content="1200" />'
-        f'<meta property="og:image:height" content="630" />'
+        f'{size}'
         f'<meta property="og:image:alt" content="{a}" />'
-        f'<meta name="twitter:card" content="summary_large_image" />'
+        f'<meta name="twitter:card" content="{"summary_large_image" if image_type else "summary"}" />'
         f'<meta name="twitter:title" content="{t}" />'
         f'<meta name="twitter:description" content="{d}" />'
         f'<meta name="twitter:image" content="{i}" />'
@@ -148,16 +156,20 @@ def _strip_head_tags(doc: str) -> str:
     return head + rest
 
 
-def _render(title: str, description: str, url: str, **image) -> HTMLResponse:
-    tags = _tags(title, description, url, **image)
-    shell = _index_html()
+def _render(title: str, description: str, url: str, *, status: int = 200, extra_head: str = "",
+            root: str = "", after_root: str = "", shell: str | None = None, **tag_args) -> HTMLResponse:
+    """`shell` names a page of the build to use, if this build has it; `root` is
+    what to show in it until the app starts."""
+    tags = _tags(title, description, url, **tag_args) + extra_head
+    shell = (_index_html(shell) if shell else None) or _index_html()
     if shell is None:
         logger.warning("FRONTEND_DIR has no index.html; serving the bare shell")
         body = _BARE.format(head=tags, url=html.escape(url, quote=True))
     else:
         body = _strip_head_tags(shell).replace("</head>", tags + "</head>", 1)
+        body = body.replace(_EMPTY_ROOT, f'<div id="root">{root}</div>{after_root}', 1)
     return HTMLResponse(
-        body,
+        body, status_code=status,
         # Same reasoning as nginx's rule on index.html: this embeds the current
         # asset hashes, so it must be revalidated after every deploy. The
         # scrapers cache the tags themselves anyway.

@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.middleware.error_handlers import register_error_handlers, setup_logging
-from app.routers import auth, entries, dna, public, user, books, admin, mirror, meta, echo, social, notifications, profile, prompts, journal, resonance, threads, push, realtime, og, card, digest, facts, events
+from app.routers import auth, book_pages, entries, dna, public, user, books, admin, mirror, meta, echo, social, notifications, profile, prompts, journal, resonance, threads, push, realtime, og, card, digest, facts, events
 
 settings = get_settings()
 setup_logging(settings.ENVIRONMENT)
@@ -108,6 +108,8 @@ app.include_router(events.router, prefix=settings.API_V1_PREFIX)
 # routes /s/ here (location ^~ /s/) so a shared DNA card previews as a card
 # instead of the landing page. Everything else under / stays static.
 app.include_router(og.router)
+# /books/:id and /sitemap-books.xml, the same way.
+app.include_router(book_pages.router)
 
 
 @app.get("/health")

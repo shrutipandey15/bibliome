@@ -19,6 +19,7 @@ from app.services import book_details
 from app.services.aggregate_service import open_web_feelings
 from app.services.book_identity import resolve_book
 from app.services.book_search import search_books
+from app.services.listed_books import listed_books
 from app.services.public_books import known_outside, search_for_visitors
 from app.utils.cache import book_search_cache
 
@@ -193,6 +194,24 @@ class PublicBook(BaseModel):
 
 class PublicAbout(BookAbout):
     feelings: list[str] = []
+    # May search engines list this page? (listed_books.py)
+    listed: bool = False
+
+
+async def public_book(db: AsyncSession, book_id: uuid.UUID, before=None) -> PublicAbout | None:
+    """What anyone may see of a book, or None. `before(book)` runs once it is
+    known to be public, to fetch what is missing."""
+    book = await db.get(Book, book_id)
+    # A title only a reader ever typed is that reader's, so it isn't here.
+    if book is None or not known_outside(book):
+        return None
+    if before:
+        await before(book)
+    out = PublicAbout(**_about(book).model_dump(), feelings=await open_web_feelings(db, book.id))
+    out.listed = bool(out.feelings) and book.id in await listed_books(db)
+    if book.details is None:
+        out.complete = False        # never asked: "no blurb" would be a claim
+    return out
 
 
 class PublicSearch(BaseModel):
@@ -227,15 +246,14 @@ async def public_about(
     db: AsyncSession = Depends(get_db),
 ):
     await public_read_limiter.check(request)
-    book = await db.get(Book, book_id)
-    # A title only a reader ever typed is that reader's, so it isn't here.
-    if book is None or not known_outside(book):
+
+    async def fetch(book: Book):
+        if not book_details.is_fresh(book) and await _may_ask(request):
+            await book_details.refresh(db, book)
+
+    out = await public_book(db, book_id, before=fetch)
+    if out is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found")
-    if not book_details.is_fresh(book) and await _may_ask(request):
-        await book_details.refresh(db, book)
-    out = PublicAbout(**_about(book).model_dump(), feelings=await open_web_feelings(db, book.id))
-    if book.details is None:
-        out.complete = False        # never asked: "no blurb" would be a claim
     return out
 
 
