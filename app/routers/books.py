@@ -143,7 +143,9 @@ async def about(
 
 def _about(book: Book) -> BookAbout:
     d = dict(book.details or {})
-    if not d.get("blurb") and book.description:
+    if not book_details.is_english(d.get("blurb")):
+        d.update(blurb=None, blurb_source=None, blurb_url=None)
+    if not d.get("blurb") and book.description and book_details.is_english(book.description):
         # Search's short taste, which only ever comes from Google.
         d.update(blurb=book.description, blurb_source="google", blurb_url=None)
     return BookAbout(

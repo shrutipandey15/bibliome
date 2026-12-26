@@ -4,6 +4,9 @@ run on small samples shaped like the real sources, the routes on a stub."""
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import httpx
+import pytest
+
 from app.models.book import Book
 from app.services import book_details as bd
 from tests.test_book_aggregates import _auth
@@ -173,3 +176,39 @@ async def test_about_needs_a_reader_and_a_real_book(client):
     bad = await client.post("/api/books/resolve", headers=h,
                             json={"title": "X", "cover_url": "http://169.254.169.254/"})
     assert bad.status_code == 422
+
+
+DUTCH = ("'Threshing Day' is het nieuwe boek in de Fourth Wing-serie van bestsellerauteur Rebecca Yarros en "
+         "bevat dertien verhalen over iedereens favoriete personages en hun draken. Welkom bij de Verkoring: de "
+         "meedogenloze beproeving waar de eerstejaars zich binden met een draak of sterven tijdens hun poging.")
+ENGLISH = "Thirteen cadets face the dragons who will choose them, or end them, on the day that changes everything."
+
+
+@pytest.mark.parametrize("text,yes", [
+    (ENGLISH, True), (DUTCH, False), (None, True), ("A count. A castle.", True), ("Мастер и Маргарита", False),
+    ("Una novela sobre la memoria y el olvido, contada por una mujer que vuelve a su pueblo a enterrar a su madre.", False),
+    ("Ein Roman über eine Frau, die in ihr Dorf zurückkehrt, und was in der Nacht am Fluss wirklich geschah.", False),
+    ("Um romance sobre a memória e as mulheres que voltam a casa, a cada verão, para enterrar os seus mortos.", False),
+])
+def test_only_english_blurbs(text, yes):
+    assert bd.is_english(text) is yes
+
+
+async def test_a_longer_blurb_in_another_language_does_not_win(monkeypatch):
+    monkeypatch.setattr(bd.get_settings(), "GOOGLE_BOOKS_API_KEY", "k", raising=False)
+    book = Book(title="Threshing Day", author="Rebecca Yarros")
+    item = lambda i, text: {"id": i, "volumeInfo": {"title": book.title, "authors": [book.author], "description": text}}
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json={"items": [item("nl", DUTCH), item("en", ENGLISH)]}))
+    async with httpx.AsyncClient(transport=transport) as c:
+        assert (await bd._google_blurb(c, book))["blurb"] == ENGLISH
+
+
+def test_a_saved_foreign_blurb_is_fetched_again():
+    now = datetime.now(timezone.utc)
+    assert bd.is_fresh(Book(details={"blurb": ENGLISH, "complete": True}, details_at=now))
+    assert not bd.is_fresh(Book(details={"blurb": DUTCH, "complete": True}, details_at=now))
+
+
+def test_a_terse_english_blurb_is_still_english():
+    assert bd.is_english("What we know about dark matter and what we have yet to discover "
+                         "Astronomical observations have confirmed dark matter exists")

@@ -42,6 +42,8 @@ OPENING_BYTES = 160_000             # enough to get past a preface to chapter on
 def is_fresh(book: Book, now: datetime | None = None) -> bool:
     if not book.details_at or book.details is None:
         return False
+    if not is_english(book.details.get("blurb")):
+        return False                # stored before blurbs were checked
     age = (now or datetime.now(timezone.utc)) - book.details_at
     return age < (FRESH if book.details.get("complete") else RETRY)
 
@@ -84,6 +86,23 @@ def clean_blurb(raw) -> str | None:
     s = re.sub(r"[ \t]+", " ", s)
     s = re.sub(r"\n\s*\n+", "\n\n", s).strip()
     return s or None
+
+
+# Common in English and rare elsewhere: not "is", "in" or "was" (Dutch, German),
+# nor "a" or "as" (Portuguese, Hungarian).
+_ONLY_ENGLISH = {"the", "and", "of", "to", "with", "his", "her", "that", "for", "from", "by", "who",
+                 "this", "their", "they", "she", "he", "it", "an", "on", "but", "you", "when", "are",
+                 "have", "has", "not", "what", "about", "which", "will", "been", "into", "your"}
+
+
+def is_english(text: str | None) -> bool:
+    """Judged by the words: sources label language badly or not at all. English
+    prose runs at 20% or more of these, a Dutch blurb under 5% even while naming
+    English titles. A line too short to tell is given the benefit of the doubt."""
+    words = re.findall(r"[^\W\d_]+", (text or "").lower())
+    if len(words) < 12:
+        return not text or not words or sum(map(len, re.findall(r"[a-z]+", text.lower()))) > len("".join(words)) / 2
+    return sum(w in _ONLY_ENGLISH for w in words) / len(words) >= 0.1
 
 
 _FIRST_HEADING = re.compile(
@@ -196,14 +215,14 @@ async def _google_blurb(client, book: Book) -> dict:
     if not key:
         return {}           # the anonymous quota is shared worldwide, and spent
     data = await _json(client, "https://www.googleapis.com/books/v1/volumes",
-                       q=f'intitle:"{book.title}" inauthor:"{book.author}"', maxResults=5, key=key)
+                       q=f'intitle:"{book.title}" inauthor:"{book.author}"', maxResults=20, langRestrict="en", key=key)
     best = {}
     for item in data.get("items", []):
         info = item.get("volumeInfo", {})
         if not same_book(book, info.get("title", ""), (info.get("authors") or [None])[0]):
             continue
         text = clean_blurb(info.get("description"))
-        if text and len(text) > len(best.get("blurb", "")):
+        if text and is_english(text) and len(text) > len(best.get("blurb", "")):
             best = {"blurb": text, "blurb_source": "google",
                     "blurb_url": f"https://books.google.com/books?id={item['id']}"}
     return best
@@ -254,7 +273,7 @@ async def _open_library_blurb(client, doc: dict) -> dict:
     work = await _json(client, f"https://openlibrary.org{doc['key']}.json")
     text = clean_blurb(work.get("description"))
     return {"blurb": text, "blurb_source": "openlibrary",
-            "blurb_url": f"https://openlibrary.org{doc['key']}"} if text else {}
+            "blurb_url": f"https://openlibrary.org{doc['key']}"} if text and is_english(text) else {}
 
 
 async def _opening(client, doc: dict, book: Book) -> dict:
@@ -332,5 +351,9 @@ async def refresh(db: AsyncSession, book: Book) -> None:
     found = await fetch_details(book)
     if not found["complete"]:
         # A source being down must not blank what an earlier visit found.
-        found = {**(book.details or {}), **found}
+        kept = dict(book.details or {})
+        if not is_english(kept.get("blurb")):
+            for k in ("blurb", "blurb_source", "blurb_url"):
+                kept.pop(k, None)
+        found = {**kept, **found}
     book.details, book.details_at = found, datetime.now(timezone.utc)
