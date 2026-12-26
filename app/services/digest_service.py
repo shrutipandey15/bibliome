@@ -771,7 +771,7 @@ async def build_for(db: AsyncSession, user: User, period: str, today: date, outs
         QuestionAnswer.period == previous_period(period), QuestionAnswer.share.is_(True)))).scalar() or 0
     prefs = (await db.execute(select(NotificationPrefs).where(
         NotificationPrefs.user_id == user.id))).scalar_one_or_none()
-    return build_digest(name=user.display_name or user.username, books=books, v2=v2,
+    return build_digest(name=user.display_name or user.handle, books=books, v2=v2,
                         history=history, period=period, today=today, outside=outside,
                         question_answers=shared, voice=prefs.recap_voice if prefs else "playful",
                         reads_for=user.reads_for)

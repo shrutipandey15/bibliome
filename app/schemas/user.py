@@ -48,6 +48,7 @@ class UserSettingsResponse(BaseModel):
     card_show_season: bool = True
     card_show_red_flag: bool = True
     username: str
+    handle: str
     email: str
 
     model_config = {"from_attributes": True}

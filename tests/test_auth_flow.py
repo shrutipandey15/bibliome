@@ -163,3 +163,41 @@ async def _assert_reset_password_limited(client):
 
     r = await client.post("/api/auth/reset-password", json=body)
     assert r.status_code == 429, r.text
+
+
+async def test_two_fields_are_enough_and_the_handle_can_be_changed(client):
+    from app.services.handle_service import HANDLE_RE
+    r = await client.post("/api/auth/register", json={"email": "two@example.com", "password": "hunter2pass"})
+    assert r.status_code == 201, r.text
+    given = r.json()["user"]["handle"]
+    assert HANDLE_RE.match(given) and "two" not in given.split("-")     # nothing from the email
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert (await client.patch("/api/user/handle", json={"handle": "my_own_name"}, headers=h)).status_code == 200
+    settings = (await client.get("/api/user/settings", headers=h)).json()
+    assert settings["handle"] == "my_own_name" and settings["display_name"] is None
+    assert (await client.get("/api/auth/me", headers=h)).json()["handle"] == "my_own_name"
+
+
+async def test_signing_up_twice_says_to_sign_in(client):
+    body = {"email": "two@example.com", "password": "hunter2pass"}
+    await client.post("/api/auth/register", json=body)
+    r = await client.post("/api/auth/register", json=body)
+    assert r.status_code == 409 and "sign in" in r.json()["detail"].lower()
+
+
+async def test_a_busy_day_tells_the_admin_once_and_turns_nobody_away(client, db, monkeypatch):
+    from sqlalchemy import select, update
+    from app.models.notification import Notification
+    from app.models.user import User
+    from app.routers import auth
+    auth.signup_alarm._hits.clear()
+    monkeypatch.setattr(auth.signup_alarm, "max_requests", 3)
+    for n in range(5):
+        r = await client.post("/api/auth/register", json={"email": f"d{n}@example.com", "password": "hunter2pass"})
+        assert r.status_code == 201
+        if n == 0:
+            await db.execute(update(User).values(is_admin=True))
+            await db.commit()
+    told = (await db.execute(select(Notification).where(Notification.kind == "signup_spike"))).scalars().all()
+    assert len(told) == 1
+    auth.signup_alarm._hits.clear()

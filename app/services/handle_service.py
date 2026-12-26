@@ -6,10 +6,11 @@ the previous handle is kept for a grace window so links/mentions still resolve
 """
 
 import re
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.social import HandleHistory
@@ -22,6 +23,33 @@ HANDLE_GRACE_WINDOW_DAYS = 30
 
 class HandleError(ValueError):
     """Invalid or disallowed handle change (router maps to 400/409/429)."""
+
+
+# A name for someone who hasn't chosen one. Plain, kind words only: any pair of
+# them ends up in public beside what a stranger wrote.
+_FIRST = ("amber autumn brave bright calm candle cedar clever copper coral curious dusty "
+          "early evening fern gentle golden harbour hazel honest indigo ivory kind lantern "
+          "late linen little lucky maple mellow misty morning mossy northern olive paper "
+          "patient plum quiet rainy river russet sage silver slow soft sunny tidal velvet "
+          "wandering warm winter woven").split()
+_SECOND = ("acorn atlas badger bookmark breeze brook chapter clover comet compass cricket "
+           "finch fox garden hare harbor heron inkwell kettle lamp letter lighthouse "
+           "magpie margin meadow moth otter owl page parcel pebble pine postcard preface "
+           "quill reader robin sparrow spine story swift teacup thimble thistle ticket "
+           "umbrella verse willow window wren").split()
+
+
+async def new_handle(db: AsyncSession) -> str:
+    """An unused "quiet-lantern-482"."""
+    while True:
+        handle = f"{secrets.choice(_FIRST)}-{secrets.choice(_SECOND)}-{secrets.randbelow(9000) + 1000}"
+        taken = (await db.execute(
+            select(User.id).where(or_(User.handle == handle, User.username == handle))
+        )).first() or (await db.execute(
+            select(HandleHistory.user_id).where(HandleHistory.old_handle == handle)
+        )).first()
+        if not taken:
+            return handle
 
 
 async def change_handle(db: AsyncSession, user: User, new_handle: str) -> None:

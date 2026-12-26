@@ -53,6 +53,7 @@ def _settings_response(user: User) -> UserSettingsResponse:
         card_show_season=user.card_show_season,
         card_show_red_flag=user.card_show_red_flag,
         username=user.username,
+        handle=user.handle,
         email=user.email,
     )
 

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
+from app.services.handle_service import new_handle
 
 settings = get_settings()
 
@@ -63,7 +64,7 @@ def decode_token(token: str) -> dict | None:
 
 
 async def register_user(
-    db: AsyncSession, email: str, username: str, password: str, display_name: str | None = None
+    db: AsyncSession, email: str, username: str | None, password: str, display_name: str | None = None
 ) -> User:
     """Create a new user. Raises ValueError if email/username already exists."""
     # Check existing email
@@ -71,10 +72,13 @@ async def register_user(
     if result.scalar_one_or_none():
         raise ValueError("Email already registered")
 
-    # Check existing username
-    result = await db.execute(select(User).where(User.username == username))
-    if result.scalar_one_or_none():
-        raise ValueError("Username already taken")
+    if username is None:
+        username = await new_handle(db)
+    else:
+        display_name = display_name or username
+        result = await db.execute(select(User).where(User.username == username))
+        if result.scalar_one_or_none():
+            raise ValueError("Username already taken")
 
     hashed_pw = await hash_password(password)
     user = User(
@@ -82,7 +86,7 @@ async def register_user(
         username=username,
         handle=username,  # public handle defaults to the username (Phase 3)
         password_hash=hashed_pw,
-        display_name=display_name or username,
+        display_name=display_name,
     )
     db.add(user)
     await db.flush()

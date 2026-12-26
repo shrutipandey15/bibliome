@@ -49,8 +49,7 @@ def _access_expiry_seconds() -> int:
 
 
 def _auth_user(user: User) -> AuthUser:
-    # `handle` is the username today; Phase 3 (B3.1) introduces real handles.
-    return AuthUser(id=user.id, handle=user.username, email=user.email)
+    return AuthUser(id=user.id, handle=user.handle, email=user.email)
 
 
 async def _start_session(db: AsyncSession, user: User, response: Response) -> str:
@@ -64,7 +63,25 @@ async def _start_session(db: AsyncSession, user: User, response: Response) -> st
 logger = logging.getLogger("bibliome.auth")
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-register_limiter = RateLimiter(max_requests=3, window_seconds=3600, prefix="register")
+# Per address, and an address is often many people: a college, a book club, a whole
+# mobile network. Three an hour turned real readers away.
+register_limiter = RateLimiter(max_requests=20, window_seconds=3600, prefix="register")
+# Never refuses anyone. A day this busy is either very good news or a script, and
+# both are worth a look.
+signup_alarm = RateLimiter(max_requests=100, window_seconds=86400, prefix="signup_day")
+
+
+async def _watch_signups(db: AsyncSession) -> None:
+    try:
+        await signup_alarm.check_key("all")
+    except HTTPException:
+        return                                  # already told today
+    if await signup_alarm.remaining("all") > 0:
+        return
+    logger.warning("%d sign-ups within a day", signup_alarm.max_requests)
+    for admin_id in (await db.execute(select(User.id).where(User.is_admin.is_(True)))).scalars().all():
+        await notify(db, admin_id, TIER_SECURITY, "signup_spike", payload={
+            "message": f"{signup_alarm.max_requests} people signed up within a day. Worth checking they're real."})
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
@@ -78,7 +95,6 @@ async def register(
     await auth_limiter.check(request)
     await register_limiter.check(request)
     email = data.email.lower().strip()
-    username = data.username.strip()
 
     # There was a disposable-domain blocklist here. It was removed rather than
     # extended: it matched only the first label of the domain, so it let through
@@ -94,20 +110,29 @@ async def register(
     # register_limiter is what actually rate-limits abuse.
 
     try:
-        user = await register_user(db, email=email, username=username, password=data.password, display_name=data.display_name)
+        user = await register_user(db, email=email, username=data.username, password=data.password, display_name=data.display_name)
     except ValueError:
         await asyncio.sleep(0.1)
-        # Generic message: distinct "email taken" vs "username taken" replies were
-        # an account-enumeration oracle (P1-3).
+        # With no username sent, a refusal can only mean the email, so vagueness
+        # would hide nothing and strand someone who forgot they have an account.
+        # Hiding it for real needs email verification (there is none today);
+        # register_limiter is what slows anyone testing addresses.
+        if data.username is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That email already has an account. Sign in instead, or reset your password.",
+            )
+        # Generic: "email taken" vs "username taken" was an enumeration oracle (P1-3).
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="That email or username is not available.",
         )
 
-    logger.info("New registration: %s (%s)", username, redact_email(email))
+    logger.info("New registration: %s (%s)", user.handle, redact_email(email))
     if data.via == "card":
         await bump(db, "signup", "card")
     await event_service.record(db, user.id, "signup_completed")
+    await _watch_signups(db)
     access_token = await _start_session(db, user, response)
     return AuthResponse(access_token=access_token, expires_in=_access_expiry_seconds(), user=_auth_user(user))
 
@@ -137,7 +162,7 @@ async def forgot_password(
         user.reset_token = hash_token(token)
         user.reset_token_expires = datetime.now(timezone.utc) + timedelta(hours=1)
         await db.flush()
-        background_tasks.add_task(send_reset_email, email, user.username, token)
+        background_tasks.add_task(send_reset_email, email, user.display_name or user.handle, token)
 
     return {"message": "If that email exists, a reset link has been sent"}
 

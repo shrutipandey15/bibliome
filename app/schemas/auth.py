@@ -7,7 +7,9 @@ from pydantic import BaseModel, EmailStr, Field
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    username: str = Field(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_-]+$")
+    # No longer asked for: left out, the reader is given a handle they can change.
+    # Still accepted, for installed copies of the app that haven't updated yet.
+    username: str | None = Field(default=None, min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_-]+$")
     password: str = Field(min_length=8, max_length=128)
     display_name: str | None = Field(default=None, max_length=100)
     # Where the sign-up came from, if it came from a shared card's "Find yours".
@@ -23,7 +25,7 @@ class LoginRequest(BaseModel):
 
 class AuthUser(BaseModel):
     id: uuid.UUID
-    handle: str  # currently the username; becomes the pseudonymous handle in Phase 3
+    handle: str
     email: str
 
 
@@ -47,6 +49,7 @@ class UserResponse(BaseModel):
     id: uuid.UUID
     email: str
     username: str
+    handle: str
     display_name: str | None
     personality_type: str | None
     profile_visibility: str
