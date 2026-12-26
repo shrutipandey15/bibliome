@@ -13,7 +13,8 @@ import os
 
 import pytest
 
-TEST_DB = "bibliome_test"
+# Give parallel runs a database each: TEST_DB=bibliome_test_2 pytest tests/test_x.py
+TEST_DB = os.environ.get("TEST_DB", "bibliome_test")
 _DEFAULT_URL = f"postgresql+asyncpg://postgres:postgres@localhost:5432/{TEST_DB}"
 
 # Must be set before anything imports app.database (which binds the engine).

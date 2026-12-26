@@ -38,6 +38,7 @@ from app.schemas.resonance import (
 from app.schemas.echo import CrisisInterstitial
 from app.services.moderation import CRISIS_RESOURCES, VERDICT_CRISIS, submit_report
 from app.services.notification_service import notify
+from app.services.realtime_service import after_commit, publish_scope
 from app.services.resonance_service import (
     ResonanceError,
     annotate_messages,
@@ -330,6 +331,14 @@ async def react_to_thread_message(
         counts[kind] = counts.get(kind, 0) + 1
         if uid == current_user.id:
             my_kinds.append(kind)
+
+    # Adding or removing, everyone with the conversation open sees the new tally.
+    # The counts travel with it: the message may be older than a refetch covers.
+    scope = f"thread:{thread.id}"
+    after_commit(db, publish_scope, scope, {
+        "type": "notify", "kind": "chat_reactions", "scope": scope,
+        "message_id": str(message_id), "reaction_counts": counts,
+    })
 
     return ChatReactionResponse(my_reactions=my_kinds, reaction_counts=counts)
 

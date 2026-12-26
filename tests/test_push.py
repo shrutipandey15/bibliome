@@ -5,6 +5,7 @@ this file is about it staying that way: never breaking the write that caused it,
 never re-deciding who may be notified, and never leaking content to a lock screen.
 """
 
+import asyncio
 import uuid
 
 import pytest
@@ -299,6 +300,11 @@ async def test_quiet_hours_knock_once_they_end(client, monkeypatch):
         calls.append(kind)
         return 1
     monkeypatch.setattr(ns, "push_to_user", _count)
+    live = []
+
+    async def _live(user_id, event):
+        live.append(event)
+    monkeypatch.setattr(ns, "realtime_publish", _live)
 
     friend = await _auth(client, "q@example.com", "quiet")
     from app.models.user import User
@@ -319,7 +325,10 @@ async def test_quiet_hours_knock_once_they_end(client, monkeypatch):
                                 {"echo_id": str(uuid.uuid4())})
             assert n is not None
             assert n.deliver_after > now, "should have been deferred"
+            assert live == [], "nothing is announced before it is saved"
     assert calls == [], "a deferred notification must not knock yet"
+    await asyncio.sleep(0)
+    assert live == [{"type": "notify", "kind": "echo_reply"}], "an open tab still updates"
 
     # The window closes.
     async with async_session() as s:
@@ -362,9 +371,10 @@ def test_every_notification_kind_lands_where_the_in_app_click_lands():
     assert url("echo_reply", {"echo_id": "e1"}) == "/echoes?echo=e1"
     assert url("echo_reply") == "/echoes"
     assert url("resonance_reach", {"match_id": "m1"}) == "/resonance"
-    assert url("resonance_connected", {"thread_id": "t1"}) == "/resonance"
-    assert url("resonance_message", {"thread_id": "t1"}) == "/resonance"
-    assert url("chat_reaction", {"thread_id": "t1"}) == "/resonance"
+    assert url("resonance_connected", {"thread_id": "t1"}) == "/resonance/t1"
+    assert url("resonance_message", {"thread_id": "t1"}) == "/resonance/t1"
+    assert url("resonance_message") == "/resonance"
+    assert url("chat_reaction", {"thread_id": "t1"}) == "/resonance/t1"
     assert url("chat_reaction", {"collection_id": "c1"}) == "/collections/c1/discussion"
     assert url("chat_mention", {"collection_id": "c1"}) == "/collections/c1/discussion"
     assert url("collection_joined", {"collection_id": "c1"}) == "/collections/c1/discussion"

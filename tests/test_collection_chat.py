@@ -1031,3 +1031,32 @@ async def test_collection_cards_carry_readers_last_activity_and_covers(client, d
     handle = (await client.get("/api/me/profile", headers=owner)).json()["handle"]
     theirs = (await client.get(f"/api/profile/{handle}", headers=friend)).json()["collections"]
     assert theirs and "member_count" not in theirs[0] and "last_activity" not in theirs[0]
+
+
+async def test_deletes_and_reactions_reach_the_open_room(client, monkeypatch):
+    """Scoped, so only this room's sockets get them; a refused delete says nothing."""
+    from app.routers import profile as profile_router
+
+    calls = []
+
+    async def _capture(scope, event):
+        assert event["scope"] == scope
+        calls.append(event)
+
+    monkeypatch.setattr(profile_router, "publish_scope", _capture)
+
+    owner = await _auth(client, "o@example.com", "owner")
+    cid, _book = await _room(client, owner)
+    mid = (await _say(client, owner, cid, "oops")).json()["id"]
+    base = f"/api/collections/{cid}/messages/{mid}"
+
+    await client.post(f"{base}/react", json={"kind": "warm", "on": True}, headers=owner)
+    await client.post(f"{base}/react", json={"kind": "warm", "on": False}, headers=owner)
+    assert [(e["kind"], e["message_id"], e["reaction_counts"]) for e in calls] == [
+        ("chat_reactions", mid, {"warm": 1}), ("chat_reactions", mid, {}),
+    ]
+
+    calls.clear()
+    assert (await client.delete(base, headers=owner)).status_code == 204
+    assert (await client.delete(base, headers=owner)).status_code == 204  # already gone
+    assert [(e["kind"], e["message_id"]) for e in calls] == [("chat_message_deleted", mid)]

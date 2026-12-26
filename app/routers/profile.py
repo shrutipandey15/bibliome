@@ -35,7 +35,7 @@ from app.services.collection_chat_service import set_reaction as set_chat_reacti
 from app.utils.attachments import save_chat_image
 from app.services.moderation import CRISIS_RESOURCES, VERDICT_CRISIS, submit_report
 from app.services.notification_service import notify
-from app.services.realtime_service import publish_scope
+from app.services.realtime_service import after_commit, publish_scope
 from app.schemas.profile import (
     ChatReactionResponse,
     ChatReactionUpdate,
@@ -797,7 +797,7 @@ async def put_collection_pinned(
     # "scope" key skips that check entirely and reaches every connected socket.
     # presence/typing already set it for the same reason; this must too.
     scope = f"collection:{collection_id}"
-    await publish_scope(scope, {"type": "notify", "kind": "collection_pinned", "scope": scope})
+    after_commit(db, publish_scope, scope, {"type": "notify", "kind": "collection_pinned", "scope": scope})
     return PinnedMessageResponse(pinned=ReplyPreview(**pinned) if pinned else None)
 
 
@@ -814,9 +814,16 @@ async def delete_collection_message(
     """Delete a message. Authors may delete their own; the owner, any."""
     c, _ = await _visible_or_404(db, collection_id, current_user.id)
     try:
-        await delete_chat_message(db, c, message_id, current_user.id)
+        deleted = await delete_chat_message(db, c, message_id, current_user.id)
     except PermissionError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    if deleted:
+        # Take it off every open screen, not just the deleter's. "scope" is
+        # required: see put_collection_pinned.
+        scope = f"collection:{collection_id}"
+        after_commit(db, publish_scope, scope, {
+            "type": "notify", "kind": "chat_message_deleted", "scope": scope, "message_id": str(message_id),
+        })
 
 
 @router.post(
@@ -866,6 +873,14 @@ async def react_to_collection_message(
         counts[kind] = counts.get(kind, 0) + 1
         if uid == current_user.id:
             my_kinds.append(kind)
+
+    # Adding or removing, everyone with the conversation open sees the new tally.
+    # The counts travel with it: the message may be older than a refetch covers.
+    scope = f"collection:{collection_id}"
+    after_commit(db, publish_scope, scope, {
+        "type": "notify", "kind": "chat_reactions", "scope": scope,
+        "message_id": str(message_id), "reaction_counts": counts,
+    })
 
     return ChatReactionResponse(my_reactions=my_kinds, reaction_counts=counts)
 

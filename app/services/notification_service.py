@@ -16,7 +16,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.push_service import push_to_user
-from app.services.realtime_service import publish as realtime_publish
+from app.services.realtime_service import after_commit, publish as realtime_publish
 from app.models.notification import (
     Notification,
     NotificationPrefs,
@@ -187,9 +187,10 @@ async def notify(
                 # closed app goes permanently silent on an active thread.
                 if not _pushed_recently(existing.payload, now):
                     await _push(db, existing, now)
-                # Realtime is a data-sync nudge, not a buzz — an open thread
-                # should refresh on message #2 regardless of the push cooldown.
-                await realtime_publish(user_id, {"type": "notify", "kind": kind})
+            # Realtime is a data-sync nudge, not a buzz — an open thread should
+            # refresh on message #2 regardless of the push cooldown, and during
+            # quiet hours too: someone looking at the room is not being woken.
+            after_commit(db, realtime_publish, user_id, {"type": "notify", "kind": kind})
             return existing
 
     n = Notification(
@@ -207,9 +208,9 @@ async def notify(
     # caused it.
     if deliver_after <= now:
         await _push(db, n, now)
-        # Instant in-app delivery for any tab this user has open. Best-effort and
-        # already swallows its own errors.
-        await realtime_publish(user_id, {"type": "notify", "kind": kind})
+    # Instant in-app delivery for any tab this user has open, quiet hours or not:
+    # it makes no sound, and the bell itself still hides the row until it is due.
+    after_commit(db, realtime_publish, user_id, {"type": "notify", "kind": kind})
 
     return n
 

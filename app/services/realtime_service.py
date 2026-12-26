@@ -34,6 +34,8 @@ import uuid
 from collections.abc import AsyncIterator
 
 import redis.asyncio as redis
+from sqlalchemy import event as sa_event
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 
@@ -110,6 +112,24 @@ async def publish_scope(scope: str, event: dict) -> None:
     """Fan an event out to everyone with `scope` open. The sender receives it
     too; sockets suppress their own presence/typing echo by handle."""
     await _publish(scope_channel(scope), event)
+
+
+_pending: set[asyncio.Task] = set()  # the loop holds tasks weakly; keep them alive
+
+
+def after_commit(db: AsyncSession, publish_fn, target, event: dict) -> None:
+    """Publish once `db`'s transaction has committed.
+
+    Clients answer an event by refetching. Published mid-request, the refetch can
+    beat the commit, find nothing new, and leave the reader waiting for the slow
+    poll (about 1 message in 80, measured on localhost). A rollback publishes
+    nothing, which is also right: nothing happened."""
+    def fire(_session):
+        task = asyncio.get_running_loop().create_task(publish_fn(target, event))
+        _pending.add(task)
+        task.add_done_callback(_pending.discard)
+
+    sa_event.listen(db.sync_session, "after_commit", fire, once=True)
 
 
 # ── Presence ──

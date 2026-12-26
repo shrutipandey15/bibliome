@@ -147,8 +147,14 @@ def _url_for(kind: str, payload: dict) -> str:
         echo_id = payload.get("echo_id")
         return f"/echoes?echo={quote(str(echo_id))}" if echo_id else "/echoes"
 
-    if kind in ("resonance_match", "resonance_reach", "resonance_connected", "resonance_message"):
+    # A thread has its own URL; the page falls back to the list if it has ended.
+    letters = f"/resonance/{payload['thread_id']}" if payload.get("thread_id") else "/resonance"
+
+    if kind in ("resonance_match", "resonance_reach"):
         return "/resonance"
+
+    if kind in ("resonance_connected", "resonance_message"):
+        return letters
 
     if kind == "collection_message" and discussion:
         # Batched payloads can merge several books; the room is the fallback.
@@ -157,7 +163,7 @@ def _url_for(kind: str, payload: dict) -> str:
     if kind == "chat_reaction":
         # One kind, both chat surfaces — the payload shape tells them apart.
         if payload.get("thread_id"):
-            return "/resonance"
+            return letters
         return discussion or "/"
 
     if kind in ("chat_mention", "collection_joined"):
