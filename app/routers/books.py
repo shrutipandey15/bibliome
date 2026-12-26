@@ -12,13 +12,13 @@ from app.middleware.auth import get_current_user
 from app.middleware.rate_limit import RateLimiter
 from app.models.book import Book
 from app.models.book_aggregate import BookEmotionAggregate
-from app.models.book_entry import BookEntry
 from app.models.user import User
 from app.schemas.aggregate import BookProfileResponse, BookProfileWithheld
 from app.schemas.entry import TbrAdd
 from app.services import book_details
 from app.services.book_identity import resolve_book
 from app.services.book_search import search_books
+from app.services.public_books import known_outside, search_for_visitors
 from app.utils.cache import book_search_cache
 
 router = APIRouter(prefix="/books", tags=["books"])
@@ -136,15 +136,11 @@ async def about(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found")
 
     if not book_details.is_fresh(book):
-        # Hand the connection back first: the pool is small, and this waits on
-        # other people's servers. (expire_on_commit is off, so `book` stays readable.)
-        await db.commit()
-        found = await book_details.fetch_details(book)
-        if not found["complete"]:
-            # A source being down must not blank what an earlier visit found.
-            found = {**(book.details or {}), **found}
-        book.details, book.details_at = found, datetime.now(timezone.utc)
+        await book_details.refresh(db, book)
+    return _about(book)
 
+
+def _about(book: Book) -> BookAbout:
     d = dict(book.details or {})
     if not d.get("blurb") and book.description:
         # Search's short taste, which only ever comes from Google.
@@ -154,6 +150,84 @@ async def about(
         published_year=book.published_year,
         **{k: v for k, v in d.items() if k in BookAbout.model_fields},
     )
+
+
+# ── Without an account ──
+#
+# Books are open, people are private (docs/open-access-plan.md, frontend repo).
+# These answer with facts about a book and nothing that came from a reader: not
+# feelings, not counts, not a title someone typed in by hand. Their own routes
+# and shapes rather than an optional user on the ones above, so a field added
+# for members can't reach the open web by accident.
+
+public_router = APIRouter(prefix="/public/books", tags=["public-books"])
+
+public_read_limiter = RateLimiter(max_requests=60, window_seconds=60, prefix="pub_books")
+# Asking outside sources is what costs: per visitor, and for all of them together,
+# so no crawl of our pages becomes a crawl of Open Library.
+public_ask_limiter = RateLimiter(max_requests=30, window_seconds=3600, prefix="pub_books_ask")
+public_ask_budget = RateLimiter(max_requests=200, window_seconds=3600, prefix="pub_books_ask_all")
+
+
+async def _may_ask(request: Request) -> bool:
+    try:
+        await public_ask_limiter.check(request)
+        await public_ask_budget.check_key("all")
+        return True
+    except HTTPException:
+        return False
+
+
+class PublicBook(BaseModel):
+    id: uuid.UUID
+    title: str
+    author: str | None
+    cover_url: str | None
+    published_year: str | None
+
+
+class PublicSearch(BaseModel):
+    results: list[PublicBook]
+    # False: only our own catalog answered, so "nothing" may not mean nothing.
+    everywhere: bool
+
+
+@public_router.get("/search", response_model=PublicSearch)
+async def public_search(
+    q: str = Query(min_length=2, max_length=200),
+    everywhere: bool = False,
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """Our own catalog as the visitor types; outside sources when they press
+    search, and while the budget lasts."""
+    await public_read_limiter.check(request)
+    asked = everywhere and await _may_ask(request)
+    found = await search_for_visitors(db, q, everywhere=asked)
+    return PublicSearch(everywhere=asked, results=[
+        PublicBook(id=book_id, title=r.title, author=r.author, cover_url=r.cover_url,
+                   published_year=r.published_year)
+        for book_id, r in found
+    ])
+
+
+@public_router.get("/{book_id}", response_model=BookAbout)
+async def public_about(
+    book_id: uuid.UUID,
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+):
+    await public_read_limiter.check(request)
+    book = await db.get(Book, book_id)
+    # A title only a reader ever typed is that reader's, so it isn't here.
+    if book is None or not known_outside(book):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found")
+    if not book_details.is_fresh(book) and await _may_ask(request):
+        await book_details.refresh(db, book)
+    out = _about(book)
+    if book.details is None:
+        out.complete = False        # never asked: "no blurb" would be a claim
+    return out
 
 
 CONFIDENCE_LABELS = {
@@ -180,8 +254,10 @@ async def book_profile(
     coarsened, because with one or two readers there is nothing to coarsen: the
     "aggregate" would just be their own tagging.
 
-    The reader's own shelf is the one exception — you may always see the profile
-    of a book you have read, since your own data is most of what's in it.
+    No exception for readers with the book on their shelf. There was one, and it
+    was the leak: tapping "Want to read" on a one-reader book showed that reader's
+    feelings. Even an honest second reader could subtract their own. A reader's own
+    feelings are on their own page for the book.
     """
     await search_limiter.check(request)
 
@@ -201,20 +277,11 @@ async def book_profile(
         )
 
     if agg.reader_count < floor:
-        has_read_it = (await db.execute(
-            select(BookEntry.id).where(
-                BookEntry.book_id == book_id, BookEntry.user_id == current_user.id
-            ).limit(1)
-        )).scalars().first()
-        if not has_read_it:
-            return BookProfileWithheld(
-                book_id=book.id, title=book.title, author=book.author,
-                reason=(
-                    "Too few readers have tagged this book to describe it without "
-                    "identifying them. Be one of the first to confirm it."
-                ),
-                readers_needed=floor - agg.reader_count,
-            )
+        return BookProfileWithheld(
+            book_id=book.id, title=book.title, author=book.author,
+            reason="Too few readers have tagged this book to describe it without identifying them.",
+            readers_needed=floor - agg.reader_count,
+        )
 
     return BookProfileResponse(
         book_id=book.id,

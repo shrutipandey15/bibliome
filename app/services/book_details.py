@@ -21,9 +21,11 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config import get_settings
 from app.models.book import Book
-from app.services.book_search import BookResult, _is_same_book, _is_study_aid, normalize
+from app.services.book_search import BookResult, _is_same_book, _is_study_aid, normalize, outside_headers
 
 logger = logging.getLogger("bibliome.details")
 
@@ -294,7 +296,8 @@ async def fetch_details(book: Book) -> dict:
     if not book.author:
         return {"complete": True}   # nothing can be matched safely (see same_book)
     out, complete = {}, True
-    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True,
+                                 headers=outside_headers()) as client:
         try:
             doc = await asyncio.wait_for(_open_library_doc(client, book), timeout=SEARCH_CAP)
         except Exception as e:
@@ -319,3 +322,15 @@ async def fetch_details(book: Book) -> dict:
             out.update(r)
     out["complete"] = complete
     return out
+
+
+async def refresh(db: AsyncSession, book: Book) -> None:
+    """Fetch and store. Commits first to hand the connection back: the pool is
+    small and this waits on other people's servers. (expire_on_commit is off, so
+    ``book`` stays readable.)"""
+    await db.commit()
+    found = await fetch_details(book)
+    if not found["complete"]:
+        # A source being down must not blank what an earlier visit found.
+        found = {**(book.details or {}), **found}
+    book.details, book.details_at = found, datetime.now(timezone.utc)

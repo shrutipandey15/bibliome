@@ -119,17 +119,17 @@ def test_build_profile_empty():
     assert build_profile([])["reader_count"] == 0
 
 
-async def test_aggregate_builds_and_is_visible_to_its_own_reader(client):
-    headers = await _auth(client, "agg1@example.com", "aggregate1")
-    entry = await _entry(
-        client, headers, title="The Vegetarian", author="Han Kang",
-        emotions=[{"emotion_id": "haunted", "strength": 9}],
-    )
-    r = await client.get(f"/api/books/{entry['book_id']}/profile", headers=headers)
-    assert r.status_code == 200, r.text
-    body = r.json()
-    # Only one reader, but it's this reader's own book — always visible to them.
-    assert body["reader_count"] == 1
+async def test_aggregate_builds_and_is_served_at_the_floor(client):
+    for n in range(3):
+        headers = await _auth(client, f"agg1{n}@example.com", f"aggregate1{n}")
+        entry = await _entry(
+            client, headers, title="The Vegetarian", author="Han Kang",
+            emotions=[{"emotion_id": "haunted", "strength": 9}],
+        )
+        body = (await client.get(f"/api/books/{entry['book_id']}/profile", headers=headers)).json()
+        # Your own feelings are on your own page; this one is about readers in general.
+        assert (body.get("available") is False) == (n < 2)
+    assert body["reader_count"] == 3
     assert body["confidence"] == "emerging"
     assert body["emotion_profile"]["haunted"]["mean_strength"] == 9.0
 
@@ -151,6 +151,22 @@ async def test_thin_aggregate_is_withheld_from_other_readers(client):
     assert body["available"] is False
     assert "emotion_profile" not in body
     assert body["readers_needed"] >= 1
+
+
+async def test_having_the_book_on_your_shelf_reveals_nothing_about_its_one_reader(client):
+    """The leak: "Want to read" used to open a one-reader book's feelings, and a
+    second reader could subtract their own from a total of two."""
+    owner = await _auth(client, "leak1@example.com", "leakowner")
+    other = await _auth(client, "leak2@example.com", "leakother")
+    book = {"title": "Convenience Store Woman", "author": "Sayaka Murata"}
+    entry = await _entry(client, owner, **book, emotions=[{"emotion_id": "recognition", "strength": 8}])
+    url = f"/api/books/{entry['book_id']}/profile"
+
+    assert (await client.post("/api/entries/tbr", json=book, headers=other)).status_code == 200
+    assert (await client.get(url, headers=other)).json()["available"] is False
+    await _entry(client, other, **book, emotions=[{"emotion_id": "grief", "strength": 5}])
+    body = (await client.get(url, headers=other)).json()
+    assert body["available"] is False and "emotion_profile" not in body
 
 
 async def test_profile_404s_for_unknown_book(client):

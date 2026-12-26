@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # under real traffic (P4-5). Optional; search still works (rate-limited) without it.
     GOOGLE_BOOKS_API_KEY: str | None = None
 
+    # A contact address sent to the book sources we query, in the User-Agent. Optional;
+    # Open Library allows an app that gives one three times the requests.
+    CONTACT_EMAIL: str | None = None
+
     # Where deploy.sh builds the SPA. app/routers/og.py reads index.html from
     # here to inject per-card OG tags into a /s/:token page before React runs.
     FRONTEND_DIR: str = "/srv/bibliome/frontend"

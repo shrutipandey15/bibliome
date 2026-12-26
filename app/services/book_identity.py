@@ -72,6 +72,7 @@ async def resolve_book(
     author: str | None = None,
     isbn: str | None = None,
     cover_url: str | None = None,
+    source: str = "user",
 ) -> Book | None:
     """Find-or-create the canonical book. Returns None only for a blank title.
 
@@ -110,7 +111,7 @@ async def resolve_book(
             author_normalized=author_norm,
             isbn_13=isbn_clean if isbn_clean and len(isbn_clean) == 13 else None,
             isbn_10=isbn_clean if isbn_clean and len(isbn_clean) == 10 else None,
-            source="user",
+            source=source,
             popularity=0,
         )
         .on_conflict_do_nothing(index_elements=["title_normalized", "author_normalized"])

@@ -20,6 +20,7 @@ import logging
 import re
 import unicodedata
 import urllib.parse
+import uuid
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from time import monotonic
@@ -42,12 +43,24 @@ class BookResult:
     _score: float = field(default=0.0, repr=False)
     _source: str = field(default="", repr=False)
     _isbn_10: str | None = field(default=None, repr=False)
+    _book_id: uuid.UUID | None = field(default=None, repr=False)   # from our catalog
+    _rank: int = field(default=99, repr=False)   # place in its outside source's own answer
     # The any-language cover this result's English one stands in for: a copy of
     # the book still wearing it is corrected, any other cover is left alone.
     _replaces_cover: str | None = field(default=None, repr=False)
     # From a "(Twisted, #1)" title suffix (fix brief #15). None when there's none.
     series: str | None = None
     series_index: str | None = None
+
+
+def outside_headers() -> dict:
+    """Say who is asking. Open Library allows an app that names itself and gives a
+    contact three times the requests, and asks regular callers to do it."""
+    from app.config import get_settings
+    s = get_settings()
+    contact = f"; {s.CONTACT_EMAIL}" if s.CONTACT_EMAIL else ""
+    return {"User-Agent": f"{s.APP_NAME}/1.0 ({s.FRONTEND_URL}{contact})"}
+
 
 _NOISE_RE = re.compile(r"[^\w\s]", re.UNICODE)
 
@@ -195,6 +208,8 @@ def _score_result(result: BookResult, query: str, popularity: int = 0) -> float:
       Has description          +3
       Popularity              +2 per user (capped at 20)
       Local source            +10
+      Written by the query    +50
+      First at its source     +32 (then 16, 10, 8…)
     """
     score = 0.0
     q = normalize(query)
@@ -231,9 +246,17 @@ def _score_result(result: BookResult, query: str, popularity: int = 0) -> float:
     if result._source == "local":
         score += 10
 
+    if q and result.author and q in normalize(result.author):
+        score += 50
+
+    # A play, a study and the novel can share one title. Only the source that knows
+    # them all can say which is meant, and it does, by the order it answers in.
+    # First has to outweigh a second that is already in our catalog with an ISBN.
+    score += 32 // (result._rank + 1)
+
     return score
 
-async def _search_local(db: AsyncSession, query: str, limit: int = 5) -> list[BookResult]:
+async def _search_local(db: AsyncSession, query: str, limit: int = 5, where=None) -> list[BookResult]:
     """
     Search the books catalog using PostgreSQL trigram similarity.
     Returns instantly from local database — no network calls.
@@ -245,14 +268,17 @@ async def _search_local(db: AsyncSession, query: str, limit: int = 5) -> list[Bo
         return []
 
     # Use trigram similarity for fuzzy matching
-    # similarity() returns 0.0-1.0, we want > 0.2 for broad matching
+    # similarity() returns 0.0-1.0. "draclua" is 0.33 from "dracula"; "the old man
+    # and the sea" is 0.30 from "the master and margarita", on small words alone.
     stmt = (
         select(Book)
         .where(
             or_(
-                func.similarity(Book.title_normalized, q_normalized) > 0.2,
+                func.similarity(Book.title_normalized, q_normalized) > 0.31,
                 Book.title_normalized.ilike(f"%{q_normalized}%"),
-            )
+                Book.author_normalized.ilike(f"%{q_normalized}%"),
+            ),
+            *([] if where is None else [where]),
         )
         .order_by(
             func.similarity(Book.title_normalized, q_normalized).desc(),
@@ -270,7 +296,8 @@ async def _search_local(db: AsyncSession, query: str, limit: int = 5) -> list[Bo
         try:
             fallback_stmt = (
                 select(Book)
-                .where(Book.title_normalized.ilike(f"%{q_normalized}%"))
+                .where(Book.title_normalized.ilike(f"%{q_normalized}%"),
+                       *([] if where is None else [where]))
                 .order_by(Book.popularity.desc())
                 .limit(limit)
             )
@@ -289,6 +316,7 @@ async def _search_local(db: AsyncSession, query: str, limit: int = 5) -> list[Bo
             description=row.description,
             _source="local",
             _isbn_10=row.isbn_10,
+            _book_id=row.id,
         )
         for row in rows
     ]
@@ -365,19 +393,23 @@ async def _search_google(client: httpx.AsyncClient, query: str, limit: int = 8) 
 
     return results
 
-def _english_edition(doc: dict) -> dict:
+def _english_edition(doc: dict, query: str = "") -> dict:
     """The English edition Open Library picked for this work, if it is one.
 
     A work's own cover and ISBNs come from any edition at all: "Threshing Day"
     wore "Dia da Ceifa". The title has to match too, so a book searched for in
     another language keeps its own cover. Unlabelled language is common, and a
-    matching title is enough there."""
-    title = normalize(doc.get("title", ""))
+    matching title is enough there. A translated work is filed under its original
+    title ("Мастер и Маргарита"), so there the match is with what was searched."""
+    title, wanted = normalize(doc.get("title", "")), normalize(query)
     for ed in (doc.get("editions") or {}).get("docs", []):
         language = ed.get("language")
         if (not language or "eng" in language) and title \
                 and normalize(ed.get("title", "")).startswith(title):
             return ed
+        spelled = ed.get("title", "").replace("&", "and")       # "The Master & Margarita"
+        if wanted and "eng" in (language or []) and normalize(spelled) == wanted:
+            return {**ed, "title": spelled}
     return {}
 
 
@@ -410,7 +442,9 @@ async def _search_openlibrary(client: httpx.AsyncClient, query: str, limit: int 
 
         # Cover: prefer cover_i (their internal ID — reliable)
         cover_url = None
-        edition = _english_edition(doc)
+        edition = _english_edition(doc, query)
+        if edition and not normalize(edition["title"]).startswith(normalize(title) or "\0"):
+            title = edition["title"].strip()        # the name it was searched by
         replaces = None
         work_cover = doc.get("cover_i")
         cover_i = edition.get("cover_i") or work_cover
@@ -487,6 +521,8 @@ def _merge_and_rank(
                     existing.author = result.author
                 if not existing.published_year and result.published_year:
                     existing.published_year = result.published_year
+                existing._rank = min(existing._rank, result._rank)
+                existing._book_id = existing._book_id or result._book_id
                 matched = True
                 break
 
@@ -644,6 +680,7 @@ async def search_books(
     query: str,
     db: AsyncSession | None = None,
     max_results: int = 8,
+    store: bool = True,
 ) -> list[BookResult]:
     """
     Smart multi-source book search.
@@ -677,7 +714,7 @@ async def search_books(
 
     # ── Layer 2: External APIs in parallel ──
     external_results: list[BookResult] = []
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=outside_headers()) as client:
         tasks = [
             _search_google(client, query),
             _search_openlibrary(client, query, limit=5),
@@ -689,6 +726,8 @@ async def search_books(
             if isinstance(result, Exception):
                 logger.warning("API %s failed: %s", source, result)
             else:
+                for place, r in enumerate(result):
+                    r._rank = place
                 external_results.extend(result)
 
     # ── Layer 3: Merge + Rank ──
@@ -696,7 +735,7 @@ async def search_books(
     merged = _merge_and_rank(all_results, query, limit=max_results)
 
     # ── Store new external results in catalog (background, own session) ──
-    if external_results:
+    if external_results and store:
         async def _bg_store():
             try:
                 from app.database import async_session as _session_factory
