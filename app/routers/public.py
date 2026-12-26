@@ -57,11 +57,11 @@ count_limiter = RateLimiter(max_requests=60, window_seconds=60, prefix="pub_coun
 
 
 class WebCount(BaseModel):
-    # The app sends the first five at most once per browser tab, so they are near
+    # The app sends the first six at most once per browser tab, so they are near
     # enough "people"; the last two are every time. Finished sign-ups are counted
     # by /auth/register.
-    what: Literal["visit", "saw_book", "explored", "form_shown", "form_started", "book_page", "search"]
-    page: Literal["landing", "book", "search", "card", "other"]
+    what: Literal["visit", "saw_book", "explored", "guest_log", "form_shown", "form_started", "book_page", "search"]
+    page: Literal["landing", "book", "search", "card", "dna", "other"]
 
 
 @router.post("/counts", status_code=status.HTTP_204_NO_CONTENT)

@@ -99,15 +99,16 @@ async def test_visits_are_daily_totals_and_nothing_else(client, db):
     async def count(what, page, ua=browser):
         return (await client.post("/api/public/counts", json={"what": what, "page": page}, headers=ua)).status_code
     assert [await count("visit", "book"), await count("visit", "book"), await count("form_shown", "book")] == [204] * 3
+    assert await count("guest_log", "dna") == 204                 # a book logged without an account
     assert await count("visit", "book", {"user-agent": "Googlebot/2.1"}) == 204
     assert await count("visit", "dracula") == 422                 # a fixed list, so nothing can leak in
-    r = await client.post("/api/auth/register", json={"email": "v@example.com", "password": "hunter2pass", "via": "book"})
+    r = await client.post("/api/auth/register", json={"email": "v@example.com", "password": "hunter2pass", "via": "dna"})
     h = {"Authorization": f"Bearer {r.json()['access_token']}"}
     assert (await client.get("/api/admin/events", headers=h)).status_code == 403
     await db.execute(update(User).values(is_admin=True))
     await db.commit()
     web = (await client.get("/api/admin/events", headers=h)).json()["web"]
-    assert web == {"visit": {"book": 2}, "form_shown": {"book": 1}, "signup": {"book": 1}}
+    assert web == {"visit": {"book": 2}, "form_shown": {"book": 1}, "guest_log": {"dna": 1}, "signup": {"dna": 1}}
     assert {c.name for c in CardCount.__table__.columns} == {"day", "metric", "key", "n"}
 
 

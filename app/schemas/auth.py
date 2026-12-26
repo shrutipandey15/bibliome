@@ -15,7 +15,7 @@ class RegisterRequest(BaseModel):
     # Which page led here: a shared card's "Find yours", a book, a search.
     # Counted into a daily total and dropped; never stored on the account and
     # never tied to the reader whose card it was.
-    via: Literal["card", "book", "search", "landing", "other"] | None = None
+    via: Literal["card", "book", "search", "landing", "dna", "other"] | None = None
 
 
 class LoginRequest(BaseModel):
