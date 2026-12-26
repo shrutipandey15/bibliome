@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, UniqueConstraint, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -44,6 +44,11 @@ class Book(Base):
     source: Mapped[str] = mapped_column(String(20), default="google")  # google, openlibrary, user
     popularity: Mapped[int] = mapped_column(Integer, default=0)  # how many users added this
     cover_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # The book page's blurb, opening and preview (services/book_details.py).
+    # `description` above is only search's 200-character taste.
+    details: Mapped[dict | None] = mapped_column(JSONB)
+    details_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

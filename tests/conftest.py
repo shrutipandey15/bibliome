@@ -185,3 +185,11 @@ def _no_outside_book_data(monkeypatch):
 
     monkeypatch.setattr(shelf_news, "_lookup", not_found)
     monkeypatch.setattr(shelf_news, "_views", no_views)
+
+    # Nor does the book page: opening a book finds nothing unless a test says so.
+    from app.services import book_details
+
+    async def no_details(book):
+        return {"complete": True}
+
+    monkeypatch.setattr(book_details, "fetch_details", no_details)

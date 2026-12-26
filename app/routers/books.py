@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
@@ -14,12 +15,17 @@ from app.models.book_aggregate import BookEmotionAggregate
 from app.models.book_entry import BookEntry
 from app.models.user import User
 from app.schemas.aggregate import BookProfileResponse, BookProfileWithheld
+from app.schemas.entry import TbrAdd
+from app.services import book_details
+from app.services.book_identity import resolve_book
 from app.services.book_search import search_books
 from app.utils.cache import book_search_cache
 
 router = APIRouter(prefix="/books", tags=["books"])
 
 search_limiter = RateLimiter(max_requests=30, window_seconds=60, prefix="book_search")
+# Opening an unseen book asks several outside sources, so it gets its own budget.
+about_limiter = RateLimiter(max_requests=40, window_seconds=60, prefix="book_about")
 
 
 class BookSearchResult(BaseModel):
@@ -75,6 +81,80 @@ async def search(
     await book_search_cache.set(cache_key, serialized)
 
     return BookSearchResponse(results=serialized, query=q, cached=False)
+
+
+class BookRef(BaseModel):
+    id: uuid.UUID
+
+
+class BookAbout(BaseModel):
+    id: uuid.UUID
+    title: str
+    author: str | None
+    cover_url: str | None
+    published_year: str | None
+    blurb: str | None = None
+    # Where the blurb came from, always shown beside it: "google" | "openlibrary".
+    blurb_source: str | None = None
+    blurb_url: str | None = None
+    opening: str | None = None
+    first_line: str | None = None
+    preview_url: str | None = None
+    preview_kind: str | None = None
+    # False when a source was down, so "nothing here" isn't claimed as fact.
+    complete: bool = True
+
+
+@router.post("/resolve", response_model=BookRef)
+async def resolve(
+    data: TbrAdd,
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The catalog id for a search result, so its page has an address. Search
+    results have none: they are stored in the background, after the answer."""
+    await about_limiter.check(request)
+    book = await resolve_book(db, data.title, data.author, data.isbn, data.cover_url)
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="A title is needed")
+    return BookRef(id=book.id)
+
+
+@router.get("/{book_id}/about", response_model=BookAbout)
+async def about(
+    book_id: uuid.UUID,
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The book itself, for any reader: its blurb and something to read from it.
+    Slow the first time anyone opens a book; stored after that."""
+    await about_limiter.check(request)
+    book = await db.get(Book, book_id)
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found")
+
+    if not book_details.is_fresh(book):
+        # Hand the connection back first: the pool is small, and this waits on
+        # other people's servers. (expire_on_commit is off, so `book` stays readable.)
+        await db.commit()
+        found = await book_details.fetch_details(book)
+        if not found["complete"]:
+            # A source being down must not blank what an earlier visit found.
+            found = {**(book.details or {}), **found}
+        book.details, book.details_at = found, datetime.now(timezone.utc)
+
+    d = dict(book.details or {})
+    if not d.get("blurb") and book.description:
+        # Search's short taste, which only ever comes from Google.
+        d.update(blurb=book.description, blurb_source="google", blurb_url=None)
+    return BookAbout(
+        id=book.id, title=book.title, author=book.author, cover_url=book.cover_url,
+        published_year=book.published_year,
+        **{k: v for k, v in d.items() if k in BookAbout.model_fields},
+    )
+
 
 CONFIDENCE_LABELS = {
     "predicted": "predicted · no reader has confirmed this",
