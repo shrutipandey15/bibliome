@@ -48,17 +48,67 @@ async def test_a_title_only_a_reader_typed_is_not_public(client, db):
     assert r.status_code == 404
 
 
-async def test_nothing_from_readers_is_in_the_answer(client, db):
-    book = await _book(db, "The Vegetarian", "Han Kang")
-    for n in range(6):
+async def _readers(client, book, count, start=0, feelings=("haunted",), yes=None, others=2):
+    """`count` readers who felt `feelings` about the book, with `others` more books."""
+    out = []
+    for n in range(start, start + count):
         h = await _auth(client, f"pubr{n}@example.com", f"pubreader{n}")
-        await _entry(client, h, title="The Vegetarian", author="Han Kang",
-                     emotions=[{"emotion_id": "haunted", "strength": 9}])
+        if yes is not None:
+            assert (await client.patch("/api/user/settings", json={"feelings_public": yes}, headers=h)).status_code == 200
+        await _entry(client, h, title=book.title, author=book.author,
+                     emotions=[{"emotion_id": f, "strength": 9} for f in feelings])
+        for i in range(others):
+            await _entry(client, h, title=f"Other Book {i}", author="Someone Else")
+        out.append(h)
+    return out
+
+
+async def _feelings(client, book):
     body = (await client.get(f"/api/public/books/{book.id}")).json()
-    assert set(body) == set(routes.BookAbout.model_fields)
-    assert "haunted" not in str(body)
+    assert set(body) == set(routes.PublicAbout.model_fields)
+    return body["feelings"]
+
+
+async def test_feelings_need_five_readers_and_three_who_share_one_and_opting_out_works(client, db):
+    book = await _book(db, "The Vegetarian", "Han Kang")
+    await _readers(client, book, 3, feelings=("haunted", "grief"))
+    await _readers(client, book, 1, start=3, feelings=("haunted", "rage"))
+    assert await _feelings(client, book) == []                    # four
+    await _readers(client, book, 1, start=11, yes=False)          # said no
+    await _readers(client, book, 1, start=12, others=0)           # an account with one book
+    assert await _feelings(client, book) == []
+    [h] = await _readers(client, book, 1, start=4)
+    assert await _feelings(client, book) == ["haunted", "grief"]  # rage was one reader's
+    await client.patch("/api/user/settings", json={"feelings_public": False}, headers=h)
+    assert await _feelings(client, book) == []                    # at once
+    await client.patch("/api/user/settings", json={"feelings_public": True}, headers=h)
+    assert await _feelings(client, book) == ["haunted", "grief"]
+
+
+async def test_members_routes_stay_closed(client, db):
+    book = await _book(db, "The Vegetarian", "Han Kang")
     assert (await client.get(f"/api/books/{book.id}/profile")).status_code in (401, 403)
     assert (await client.get("/api/books/search", params={"q": "vegetarian"})).status_code in (401, 403)
+
+
+async def test_visits_are_daily_totals_and_nothing_else(client, db):
+    from app.models.card import CardCount
+    from app.models.user import User
+    from sqlalchemy import select, update
+    browser = {"user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"}
+    async def count(what, page, ua=browser):
+        return (await client.post("/api/public/counts", json={"what": what, "page": page}, headers=ua)).status_code
+    assert [await count("visit", "book"), await count("visit", "book"), await count("form_shown", "book")] == [204] * 3
+    assert await count("visit", "book", {"user-agent": "Googlebot/2.1"}) == 204
+    assert await count("visit", "dracula") == 422                 # a fixed list, so nothing can leak in
+    r = await client.post("/api/auth/register", json={"email": "v@example.com", "password": "hunter2pass", "via": "book"})
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert (await client.get("/api/admin/events", headers=h)).status_code == 403
+    await db.execute(update(User).values(is_admin=True))
+    await db.commit()
+    web = (await client.get("/api/admin/events", headers=h)).json()["web"]
+    assert web == {"visit": {"book": 2}, "form_shown": {"book": 1}, "signup": {"book": 1}}
+    assert {c.name for c in CardCount.__table__.columns} == {"day", "metric", "key", "n"}
 
 
 async def test_searching_everywhere_gives_every_result_a_page(client, db, monkeypatch):

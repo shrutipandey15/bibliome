@@ -11,7 +11,7 @@ import logging
 import uuid
 from collections import defaultdict
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from app.models.book_aggregate import (
     BookEmotionAggregate,
 )
 from app.models.book_entry import BookEntry, EntryEmotion
+from app.models.user import User
 from app.utils.emotions import VERDICTS, canonicalize
 
 logger = logging.getLogger("bibliome.aggregate")
@@ -99,7 +100,7 @@ def build_profile(rows: list[tuple]) -> dict:
     }
 
 
-async def _load_rows(db: AsyncSession, book_id: uuid.UUID) -> list[tuple]:
+async def _load_rows(db: AsyncSession, book_id: uuid.UUID, *where) -> list[tuple]:
     result = await db.execute(
         select(
             BookEntry.user_id,
@@ -109,9 +110,32 @@ async def _load_rows(db: AsyncSession, book_id: uuid.UUID) -> list[tuple]:
             EntryEmotion.strength,
         )
         .outerjoin(EntryEmotion, EntryEmotion.entry_id == BookEntry.id)
-        .where(BookEntry.book_id == book_id, BookEntry.status.in_(ENGAGED_STATUSES))
+        .where(BookEntry.book_id == book_id, BookEntry.status.in_(ENGAGED_STATUSES), *where)
     )
     return list(result.all())
+
+
+async def open_web_feelings(db: AsyncSession, book_id: uuid.UUID) -> list[str]:
+    """What a book's page may tell someone without an account: the names of the
+    feelings its readers share, most shared first, or nothing.
+
+    Every reader who hasn't opted out, once there are enough of them, and only what
+    several felt. No numbers leave here: not how many, not how strongly. Counted
+    live, so turning the switch off takes effect at once."""
+    s = get_settings()
+    regulars = (
+        select(BookEntry.user_id).where(BookEntry.status.in_(ENGAGED_STATUSES))
+        .where(BookEntry.user_id.in_(select(User.id).where(User.feelings_public.isnot(False))))
+        .group_by(BookEntry.user_id).having(func.count() >= s.OPEN_WEB_MIN_BOOKS)
+    )
+    # Readers who logged a feeling: someone who only shelved it as read can't
+    # help a small group look like a crowd.
+    rows = [r for r in await _load_rows(db, book_id, BookEntry.user_id.in_(regulars)) if canonicalize(r[3] or "")]
+    profile = build_profile(rows)
+    if profile["reader_count"] < s.OPEN_WEB_MIN_READERS:
+        return []
+    shared = [(e["count"], slug) for slug, e in profile["emotion_profile"].items() if e["count"] >= s.OPEN_WEB_MIN_SHARED]
+    return [slug for _, slug in sorted(shared, key=lambda x: (-x[0], x[1]))][:5]
 
 
 async def compute_aggregate(db: AsyncSession, book_id: uuid.UUID) -> dict:

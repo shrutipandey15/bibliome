@@ -16,6 +16,7 @@ class UserSettingsUpdate(BaseModel):
     # What goes on the card the reader shares (DNA card spec).
     card_show_season: bool | None = None
     card_show_red_flag: bool | None = None
+    feelings_public: bool | None = None
 
 # Typed by the user, verbatim, on top of their password. Deletion is instant and
 # total, so it should be impossible to reach by mis-clicking.
@@ -47,6 +48,7 @@ class UserSettingsResponse(BaseModel):
     reads_for: list[str] | None = None
     card_show_season: bool = True
     card_show_red_flag: bool = True
+    feelings_public: bool | None = None
     username: str
     handle: str
     email: str

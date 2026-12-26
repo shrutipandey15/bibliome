@@ -52,6 +52,7 @@ def _settings_response(user: User) -> UserSettingsResponse:
         reads_for=user.reads_for,
         card_show_season=user.card_show_season,
         card_show_red_flag=user.card_show_red_flag,
+        feelings_public=user.feelings_public,
         username=user.username,
         handle=user.handle,
         email=user.email,
@@ -89,9 +90,8 @@ async def update_settings(
             current_user.reads_for = canon
         current_user.dna_dirty = True
 
-    # The card switches are plain booleans on non-null columns: an explicit null
-    # means "no change", never "unset".
-    for key in ("card_show_season", "card_show_red_flag"):
+    # The switches are yes or no: an explicit null means "no change", never "unset".
+    for key in ("card_show_season", "card_show_red_flag", "feelings_public"):
         if update_data.get(key, False) is None:
             update_data.pop(key)
 

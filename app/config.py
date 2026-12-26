@@ -79,6 +79,13 @@ class Settings(BaseSettings):
     # one or two readers the "aggregate" is effectively one person's private
     # tagging, and serving it would de-anonymize them (B8.6).
     AGGREGATE_PUBLIC_MIN_READERS: int = 3
+    # And without an account, on the open web: more readers, and only a feeling
+    # several of them share (docs/open-access-plan.md, frontend repo).
+    OPEN_WEB_MIN_READERS: int = 5
+    OPEN_WEB_MIN_SHARED: int = 3
+    # Books a reader must have opened before they count there, so a handful of
+    # empty accounts can't write a book's page.
+    OPEN_WEB_MIN_BOOKS: int = 3
 
     # A *separate* question from the privacy floor above: is this book's profile
     # stable enough to measure an individual reader's deviation against? That

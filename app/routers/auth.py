@@ -131,6 +131,7 @@ async def register(
     logger.info("New registration: %s (%s)", user.handle, redact_email(email))
     if data.via == "card":
         await bump(db, "signup", "card")
+    await bump(db, "web_signup", data.via or "other")
     await event_service.record(db, user.id, "signup_completed")
     await _watch_signups(db)
     access_token = await _start_session(db, user, response)

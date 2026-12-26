@@ -37,6 +37,8 @@ class CardCount(Base):
     who. That is the whole of Bibliome's measurement (DNA card spec, "Goals and
     measures"); there are no third-party scripts.
 
+      metric  web_*      key = landing | book | search | card | other
+                         (visits without an account, routers/public.py)
       metric  share      key = story | season | square | link
               visit      key = human           (/s/ page opened by a person)
               preview    key = crawler name    (link-preview image fetched)

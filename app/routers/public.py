@@ -8,12 +8,15 @@ for themselves (visibility spine, B2.1). Echo is the one real public surface.
 """
 
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.middleware.rate_limit import RateLimiter
+from app.services.card_counts import bump, crawler_name
 from app.services.dna_service import card_payload
 from app.services.visibility import resolve_share_token
 
@@ -48,3 +51,23 @@ async def get_shared_card(token: str, request: Request, db: AsyncSession = Depen
                             detail="This reader's DNA isn't ready yet")
 
     return {"handle": user.handle, "share_token": token, **card}
+
+
+count_limiter = RateLimiter(max_requests=60, window_seconds=60, prefix="pub_count")
+
+
+class WebCount(BaseModel):
+    # The app sends the first five at most once per browser tab, so they are near
+    # enough "people"; the last two are every time. Finished sign-ups are counted
+    # by /auth/register.
+    what: Literal["visit", "saw_book", "explored", "form_shown", "form_started", "book_page", "search"]
+    page: Literal["landing", "book", "search", "card", "other"]
+
+
+@router.post("/counts", status_code=status.HTTP_204_NO_CONTENT)
+async def count_visit(data: WebCount, request: Request, db: AsyncSession = Depends(get_db)):
+    """One more in today's total. No cookie, and the address is only looked at to
+    stop floods: neither it nor anything else about the visitor is stored."""
+    await count_limiter.check(request)
+    if crawler_name(request.headers.get("user-agent")) is None:
+        await bump(db, f"web_{data.what}", data.page)

@@ -16,6 +16,7 @@ from app.models.user import User
 from app.schemas.aggregate import BookProfileResponse, BookProfileWithheld
 from app.schemas.entry import TbrAdd
 from app.services import book_details
+from app.services.aggregate_service import open_web_feelings
 from app.services.book_identity import resolve_book
 from app.services.book_search import search_books
 from app.services.public_books import known_outside, search_for_visitors
@@ -155,8 +156,10 @@ def _about(book: Book) -> BookAbout:
 # ── Without an account ──
 #
 # Books are open, people are private (docs/open-access-plan.md, frontend repo).
-# These answer with facts about a book and nothing that came from a reader: not
-# feelings, not counts, not a title someone typed in by hand. Their own routes
+# These answer with facts about a book. The one thing in them that comes from
+# readers is `feelings`: names only, never from a reader who opted out, and only
+# once enough of them share one (open_web_feelings). Never a count, and never a title someone
+# typed in by hand. Their own routes
 # and shapes rather than an optional user on the ones above, so a field added
 # for members can't reach the open web by accident.
 
@@ -186,6 +189,10 @@ class PublicBook(BaseModel):
     published_year: str | None
 
 
+class PublicAbout(BookAbout):
+    feelings: list[str] = []
+
+
 class PublicSearch(BaseModel):
     results: list[PublicBook]
     # False: only our own catalog answered, so "nothing" may not mean nothing.
@@ -211,7 +218,7 @@ async def public_search(
     ])
 
 
-@public_router.get("/{book_id}", response_model=BookAbout)
+@public_router.get("/{book_id}", response_model=PublicAbout)
 async def public_about(
     book_id: uuid.UUID,
     request: Request = None,
@@ -224,7 +231,7 @@ async def public_about(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book not found")
     if not book_details.is_fresh(book) and await _may_ask(request):
         await book_details.refresh(db, book)
-    out = _about(book)
+    out = PublicAbout(**_about(book).model_dump(), feelings=await open_web_feelings(db, book.id))
     if book.details is None:
         out.complete = False        # never asked: "no blurb" would be a claim
     return out

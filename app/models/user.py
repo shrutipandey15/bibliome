@@ -59,6 +59,10 @@ class User(Base):
     # "make a link" clears it.
     card_link_off: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
 
+    # May their feelings count towards what a book's open page says? Yes unless
+    # False. NULL: hasn't answered the notice yet. Settings changes it any time.
+    feelings_public: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
     # Stated preference (B7.1): 1–2 canonical emotion slugs — "what do you read for?"
     # The *stated* half of the stated-vs-revealed insight; the shelf is the revealed half.
     reads_for: Mapped[list | None] = mapped_column(JSONB, nullable=True)

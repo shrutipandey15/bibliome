@@ -362,6 +362,7 @@ async def events_overview(month: str | None = None, days: int = 30,
     """The sign-up funnel (optionally for one sign-up month, YYYY-MM) and how
     often each event happened over the last `days` days. Aggregates only."""
     from app.services import event_service
+    from app.services.card_counts import web_counts
 
     if month:
         try:
@@ -370,7 +371,8 @@ async def events_overview(month: str | None = None, days: int = 30,
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="month is YYYY-MM")
     days = min(max(days, 1), 396)
     return {"funnel": await event_service.funnel(db, month), "days": days,
-            "events": await event_service.counts(db, days)}
+            "events": await event_service.counts(db, days),
+            "web": await web_counts(db, days)}
 
 
 @router.get("/answers/pending")

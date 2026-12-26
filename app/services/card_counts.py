@@ -1,11 +1,13 @@
-"""First-party, aggregate daily counts for the share card (DNA card spec, Phase 3).
+"""First-party, aggregate daily counts: the share card (DNA card spec, Phase 3)
+and visits without an account (open access plan, Phase 3).
 
 One integer per (day, metric, key). Nothing here takes a user, a token or an
 IP: the counts say how the card is doing, never who did what.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,3 +57,16 @@ async def bump(db: AsyncSession, metric: str, key: str) -> None:
         index_elements=[CardCount.day, CardCount.metric, CardCount.key],
         set_={"n": CardCount.n + 1},
     ))
+
+
+async def web_counts(db: AsyncSession, days: int = 30) -> dict[str, dict[str, int]]:
+    """{measure: {page: total}} for visits without an account, over `days` days."""
+    since = datetime.now(timezone.utc).date() - timedelta(days=days - 1)
+    rows = (await db.execute(
+        select(CardCount.metric, CardCount.key, func.sum(CardCount.n))
+        .where(CardCount.metric.startswith("web_", autoescape=True), CardCount.day >= since)
+        .group_by(CardCount.metric, CardCount.key))).all()
+    out: dict[str, dict[str, int]] = {}
+    for metric, key, n in rows:
+        out.setdefault(metric.removeprefix("web_"), {})[key] = n
+    return out
