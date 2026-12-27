@@ -94,3 +94,16 @@ def test_nginx_keeps_the_search_page_out_of_the_book_page_proxy():
     """Without an exact match nginx sends /books to /books/, which we send back."""
     conf = (Path(__file__).parent.parent / "deploy/bibliome.nginx.conf").read_text()
     assert "location ^~ /books/ {" in conf and "location = /books {" in conf
+
+
+def test_nginx_answers_an_unknown_address_with_a_404_but_not_the_apps_own():
+    conf = (Path(__file__).parent.parent / "deploy/bibliome.nginx.conf").read_text()
+    assert "try_files $uri $uri/ =404;" in conf and "error_page 404 /index.html;" in conf
+    routes = [re.compile(r) for r in re.findall(r"location ~ (\^/\S+) \{", conf)]
+    app = ["/login", "/reset-password", "/privacy", "/terms", "/dna", "/sort", "/me", "/settings", "/admin",
+           "/echoes", "/resonance", "/resonance/abc", "/journal", "/journal/2026-12-27", "/collections",
+           "/collections/join/tok", "/collections/1/discussion/2", "/book/abc", "/u/shruti", "/digest/2026-W52"]
+    for path in app:
+        assert any(r.search(path) for r in routes), path
+    for path in ["/nope", "/login-help", "/archetypes/nope", "/mean", "/user"]:
+        assert not any(r.search(path) for r in routes), path

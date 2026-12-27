@@ -7,8 +7,8 @@ Bibliome started as a question I couldn't answer with any reading app I'd used: 
 but what reading did to me._ Star ratings can't hold that. "4/5, would recommend" is a review of a
 product. It says nothing about the fact that the book made you cry on a train.
 
-So the unit here isn't a rating. It's an econviniencemotion, plus how hard it hit. You log a book, you pick
-from 18 emotions — _it wrecked me_, _it saw me_, _it left me cold_ — and give each one a strength
+So the unit here isn't a rating. It's an emotion, plus how hard it hit. You log a book, you pick
+from 21 feelings — _it broke my heart_, _it knew me_, _it made me laugh_ — and give each one a strength
 from 1 to 10. Do that five times and the system will tell you something about yourself. Do it fifty
 times and it gets uncomfortably specific.
 
@@ -17,26 +17,27 @@ times and it gets uncomfortably specific.
 ## The vocabulary is the whole product
 
 Everything downstream — the personality engine, the reader matching, the journal, the feed — runs on
-the same 18 slugs defined in [app/utils/emotions.py](app/utils/emotions.py). One vocabulary, no
+the same 21 slugs defined in [app/utils/emotions.py](app/utils/emotions.py). One vocabulary, no
 second taxonomy anywhere. That constraint is load-bearing; the one time it drifted (the frontend
 grew its own copy) it silently broke the engine's scoring, and that bug is why the file now says
 "single source of truth" at the top in slightly aggressive language.
 
-They're grouped into five families, which are a UI grouping only — the DB stores the flat slug:
+They're grouped into six families, which are a UI grouping only — the DB stores the flat slug:
 
-| Family              | Emotions                                    |
-| ------------------- | ------------------------------------------- |
-| It hurt             | devastation, grief, dread, rage             |
-| It held me          | comfort, tenderness, joy, amusement         |
-| It wanted something | longing, desire, nostalgia                  |
-| It moved me         | awe, recognition, catharsis                 |
-| It lost me          | boredom, revulsion, confusion, indifference |
+| Family            | Feelings                                 |
+| ----------------- | ---------------------------------------- |
+| it broke me       | grief, catharsis, haunted                |
+| it hooked me      | thrill, dread, shock, rage               |
+| it held me        | comfort, attachment, nostalgia           |
+| it lit me up      | joy, amusement, hope                     |
+| it got my heart   | swoon, desire, longing, conflicted       |
+| it opened my eyes | awe, recognition, insight, beauty        |
 
-"It lost me" is deliberately not an insult category. Those are registers of _disengagement_ — the
-book failing you — so they're valid to tag and they count against you as anti-emotions in scoring,
-but no personality archetype is anchored on them. Being bored a lot isn't an identity.
+The old "it lost me" family (boredom, revulsion, confusion, indifference) is retired. Those were
+verdicts about a book, not feelings it caused, so they live in the "how did it land?" step now. Old
+tags stay stored and readable, but they no longer feed the engine.
 
-Old slugs still resolve. `chaos → confusion`, `wit → amusement`, `obsession → desire`. Historical
+Old slugs still resolve. `devastation → grief`, `wit → amusement`, `obsession → desire`. Historical
 rows get remapped forward on read rather than migrated, so nothing anyone logged in 2024 stops
 counting.
 
@@ -48,9 +49,10 @@ counting.
 
 Rule-based, deterministic, ~500 lines, no ML. Given your entries it computes emotion frequency,
 average intensity, recency-weighted frequency, co-occurrence, and anti-emotion penalties, then
-lands you on one of eight archetypes: The Grief Romantic, The Control-Seeking Intellectual, The Soft
+lands you on one of twelve archetypes: The Grief Romantic, The Control-Seeking Intellectual, The Soft
 Masochist, The Comfort Architect, The Midnight Arsonist, The Quiet Witness, The Obsessive Romantic,
-The Emotional Archaeologist.
+The Emotional Archaeologist, The World-Diver, The Adrenaline Seeker, The Sunshine Romantic and The
+Discerning Reader. The last one is assigned from how your books landed, not from feelings.
 
 I get asked why there's no model behind this. Because I want to be able to answer "why did it say
 that about me" with an actual number, and because a hallucinated sentence about someone's inner life
@@ -305,7 +307,7 @@ The E2E journal protects you from database dumps, backups, logs, subpoenas, and 
 protect you from a compromised server shipping malicious frontend JavaScript. That's an unavoidable
 property of browser E2E and I'd rather say it here than let someone discover it.
 
-The DNA engine is opinionated. Eight archetypes is a small number to sort human beings into, and the
+The DNA engine is opinionated. Twelve archetypes is a small number to sort human beings into, and the
 thresholds are numbers I chose. It's explainable, which is different from being right.
 
 Resonance has never been load-tested with a real user graph. The batch job has a hard 5,000-row
